@@ -20,7 +20,7 @@ export const DIVIDEND_WHT_BY_COUNTRY: Record<string, number> = {
   CZ: 0.15,
   DE: 0.26375,  // 25 % + solidarity surcharge; treaty reclaim possible down to 15 %
   CH: 0.35,     // reclaimable down to 15 %
-  FR: 0.25,     // 12.8 % with the reduced-rate form
+  FR: 0.15,     // rate used for a Czech-resident individual (user's setting); France's own non-resident rate is 12.8 %
   NL: 0.15,
   AT: 0.275,
   ES: 0.19,

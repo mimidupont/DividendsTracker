@@ -70,3 +70,9 @@ describe('czechTaxView', () => {
     expect(v[0].otherGainCZK).toBeCloseTo(5 * 200 * 20 - 5 * 150 * 20, 6)
   })
 })
+
+describe('French dividends', () => {
+  it('default to 15 % for a Czech tax resident', () => {
+    expect(whtRateFor({ country: 'FR' })).toEqual({ rate: 0.15, basis: 'country' })
+  })
+})
