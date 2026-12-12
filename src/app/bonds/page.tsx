@@ -1,5 +1,5 @@
 'use client'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import type { BondHolding, BondIssuerType, CouponFrequency, CouponType, DayCount } from '@/lib/supabase'
 import { supabase } from '@/lib/supabase'
@@ -55,6 +55,48 @@ export default function BondsPage() {
   const [record, setRecord] = useState<RecordPreset | null>(null)
   const { schedule, pendingIds, toast } = useUndoableDelete()
   const today = todayISO()
+    const [pxBusy, setPxBusy] = useState(false)
+  const [pxNotice, setPxNotice] = useState<string | null>(null)
+  const autoRan = useRef(false)
+
+  /** Pull clean prices online and store them; bonds with no online price keep their entered one. */
+  const refreshPrices = async () => {
+    if (!activeProfile) return
+    const targets = bondHoldings.filter(b => b.quantity > 0 && !b.redeemable_early && b.maturity_date > today)
+    if (targets.length === 0) return
+    setPxBusy(true); setPxNotice(null)
+    try {
+      const res = await fetch('/api/bonds/prices', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isins: targets.map(b => b.isin) }),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`)
+      const ok: string[] = [], failed: string[] = []
+      for (const b of targets) {
+        const q = json.quotes?.[b.isin.toUpperCase()]
+        if (!q || 'error' in q) { failed.push(`${b.name} (${q?.error ?? 'no result'})`); continue }
+        const { error } = await updateScoped('bond_holdings', b.id, activeProfile.id,
+          { clean_price_pct: q.pricePct, price_date: q.priceDate, updated_at: new Date().toISOString() })
+        if (error) failed.push(`${b.name} (${error})`); else ok.push(b.name)
+      }
+      setPxNotice(`Updated ${ok.length} price${ok.length === 1 ? '' : 's'}.` +
+        (failed.length ? ` Not found online, still on the entered price: ${failed.join('; ')}.` : ''))
+      if (ok.length) reload()
+    } catch (e) {
+      setPxNotice(`Could not fetch bond prices: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setPxBusy(false)
+    }
+  }
+
+  // Refresh once on open when any price is older than today.
+  useEffect(() => {
+    if (loading || autoRan.current || !activeProfile) return
+    autoRan.current = true
+    if (bondHoldings.some(b => b.quantity > 0 && !b.redeemable_early && (b.price_date ?? '') < today)) void refreshPrices()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, activeProfile])
 
   const rows: Row[] = useMemo(() => bondHoldings
     .filter(b => !pendingIds.has(b.id) && b.quantity > 0)
@@ -164,8 +206,14 @@ export default function BondsPage() {
         title="Bonds & fixed income"
         subtitle={<>Valued at clean price plus accrued interest{fxTs && <> · FX {fxTs}</>}.
           Bond ETFs stay on <Link href="/holdings">Stocks &amp; ETFs</Link> — tag them “bond ETF” on <Link href="/allocation#classification">Allocation</Link> to count them as fixed income.</>}
-        actions={<button type="button" onClick={() => setEditing('new')} style={btnStyle('primary')}>+ Add bond</button>}
+        actions={<>
+          <button type="button" onClick={refreshPrices} disabled={pxBusy} style={btnStyle('secondary')}>
+            {pxBusy ? '⟳ Prices…' : '↻ Prices'}
+          </button>
+          <button type="button" onClick={() => setEditing('new')} style={btnStyle('primary')}>+ Add bond</button>
+        </>}
       />
+      {pxNotice && <Notice tone="blue">{pxNotice}</Notice>}
 
       {rows.length === 0 ? (
         <EmptyState

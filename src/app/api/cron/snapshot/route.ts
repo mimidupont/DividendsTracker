@@ -6,6 +6,7 @@ import { DEFAULT_FX } from '@/lib/fx'
 import { todayInZone } from '@/lib/date'
 import { buildPositions, type QuoteSource, type CryptoPriceSource } from '@/lib/portfolio'
 import { snapshotValues, snapshotBlockers } from '@/lib/snapshot'
+import { fetchBondQuotes } from '@/lib/bondquotes'
 
 /**
  * Daily portfolio snapshot, written server-side.
@@ -204,15 +205,18 @@ async function snapshotProfile(
   const accounts = rowsOrEmpty(b)
   const crypto = rowsOrEmpty(c)
   const property = rowsOrEmpty(r)
-  const bondRows = rowsOrEmpty(bonds)
+  const storedBonds = rowsOrEmpty(bonds) 
   const metadata = rowsOrEmpty(meta)
 
-  if (holdings.length + accounts.length + crypto.length + property.length + bondRows.length === 0) {
+  if (holdings.length + accounts.length + crypto.length + property.length + storedBonds.length === 0) {
     return { skipped: 'no positions' }
   }
 
-  const quotes = await fetchQuotes(holdings)
-  const coinPrices = await fetchCryptoPrices(crypto.map(x => x.coin_id))
+  const [quotes, coinPrices, bondRows] = await Promise.all([
+    fetchQuotes(holdings),
+    fetchCryptoPrices(crypto.map(x => x.coin_id)),
+    withFreshBondPrices(storedBonds, profileId, today),
+  ])
 
   // The same position model the dashboard uses — the two writers used to have
   // their own valuation loops and could disagree about the same day.
@@ -256,4 +260,23 @@ async function snapshotProfile(
   return error
     ? { error: error.message }
     : { ok: true, total: Math.round(values.total_value_czk), priced: Object.keys(quotes).length, of: holdings.length }
+}
+
+/** Refresh clean prices from EuroMOT and persist them; failures keep the stored price. */
+async function withFreshBondPrices<T extends { id: string; isin: string; quantity: number; redeemable_early: boolean; maturity_date: string; clean_price_pct: number | null; price_date: string | null }>(
+  bonds: T[], profileId: string, today: string
+): Promise<T[]> {
+  const targets = bonds.filter(b => b.quantity > 0 && !b.redeemable_early && b.maturity_date > today)
+  if (targets.length === 0) return bonds
+  const quotes = await fetchBondQuotes(targets.map(b => b.isin), today)
+  const out: T[] = []
+  for (const b of bonds) {
+    const q = quotes[b.isin.toUpperCase()]
+    if (!q || 'error' in q) { out.push(b); continue }
+    await supabase.from('bond_holdings')
+      .update({ clean_price_pct: q.pricePct, price_date: q.priceDate, updated_at: new Date().toISOString() })
+      .eq('id', b.id).eq('profile_id', profileId)
+    out.push({ ...b, clean_price_pct: q.pricePct, price_date: q.priceDate })
+  }
+  return out
 }
