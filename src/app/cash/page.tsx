@@ -6,7 +6,7 @@ import { useProfile } from '@/lib/profile'
 import { useFx } from '@/hooks/useFx'
 import { useMarketData } from '@/hooks/useMarketData'
 import { useCryptoPrices } from '@/hooks/useCryptoPrices'
-import { PageShell, PageHeader, LoadingShell, EmptyState, MetricCards, Panel, Tabs } from '@/components/PageShell'
+import { PageShell, PageHeader, LoadingShell, EmptyState, MetricCards, Panel, Tabs, FxFallbackNote } from '@/components/PageShell'
 import Badge from '@/components/Badge'
 import Modal from '@/components/Modal'
 import RecordModal, { type RecordPreset } from '@/components/RecordModal'
@@ -108,7 +108,7 @@ export default function CashPage() {
         eyebrow="Assets"
         accent="var(--c-cash)"
         title="Cash & savings"
-        subtitle={<>Current accounts, savings and term deposits{fxTs && <> · FX {fxTs}</>}</>}
+        subtitle={<>Current accounts, savings and term deposits{fxTs && <> · FX {fxTs}</>}<FxFallbackNote /></>}
         actions={<>
           <button type="button" onClick={refreshFx} disabled={fxLoading} style={btnStyle('secondary')}>{fxLoading ? '⟳ FX…' : '↻ FX'}</button>
           {visible.length > 0 && <button type="button" onClick={() => setRecord({ kind: 'deposit' })} style={btnStyle('secondary')}>± Deposit / withdraw</button>}
@@ -200,7 +200,9 @@ function AccountModal({ account, onClose, onSaved }: { account: BankAccount | nu
       balance,
       currency: form.currency,
       interest_rate: rate,
-      maturity_date: form.maturity_date || null,
+      // The date field only exists for term deposits and savings; switching to
+      // a current account kept the hidden value and showed "fixed until …".
+      maturity_date: (form.account_type === 'fixed_deposit' || form.account_type === 'savings') ? form.maturity_date || null : null,
       liquidity_tier: form.liquidity_tier || null,
       notes: form.notes.trim() || null,
       updated_at: new Date().toISOString(),

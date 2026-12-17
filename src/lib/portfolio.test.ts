@@ -171,6 +171,11 @@ describe('snapshot', () => {
     const ps = buildPositions({ ...empty, holdings: [holding()] }, fx, quotes({}), noCrypto, TODAY)
     expect(snapshotBlockers(ps)).toEqual(['AAPL'])
   })
+  it('is not blocked by a fully sold position with no quote', () => {
+    // Sold positions stay at zero shares; a delisted one never gets a quote again.
+    const ps = buildPositions({ ...empty, holdings: [holding({ shares: 0 })] }, fx, quotes({}), noCrypto, TODAY)
+    expect(snapshotBlockers(ps)).toEqual([])
+  })
   it('records negative net worth rather than dropping it', () => {
     const ps = buildPositions({ ...empty, realEstate: [property({ ownership_pct: 100, current_value: 5_000_000, mortgage_balance: 5_500_000 })] },
       fx, quotes({}), noCrypto, TODAY)

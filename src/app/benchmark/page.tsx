@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useMemo, useState } from 'react'
 import Badge from '@/components/Badge'
-import { PageShell, PageHeader, LoadingShell, EmptyState, MetricCards, Panel, orDash, DASH } from '@/components/PageShell'
+import { PageShell, PageHeader, LoadingShell, EmptyState, MetricCards, Panel, orDash, DASH, FxFallbackNote } from '@/components/PageShell'
 import { useAppData } from '@/hooks/useAppData'
 import { usePortfolioSnapshots } from '@/hooks/usePortfolioSnapshots'
 import { useBenchmarkPrices } from '@/hooks/useBenchmarkPrices'
@@ -66,7 +66,11 @@ export default function BenchmarkPage() {
     }
   }
 
-  const currency = BENCHMARK_OPTIONS.find(b => b.symbol === symbol)?.currency ?? 'USD'
+  // The currency the closes were actually stored in (the sync records what
+  // Yahoo reports for the listing); the option's own currency only when there
+  // are no prices yet. IWDA closes are EUR and were converted at USD rates.
+  const currency = prices[prices.length - 1]?.currency
+    ?? BENCHMARK_OPTIONS.find(b => b.symbol === symbol)?.currency ?? 'USD'
 
   const mySeries: ValuePoint[] = useMemo(
     () => snapshots.map(s => ({ date: s.snapshot_date, value: s.total_value_czk })),
@@ -191,7 +195,7 @@ export default function BenchmarkPage() {
       <PageHeader
         eyebrow="Analysis"
         title="Returns vs benchmark"
-        subtitle="Your time-weighted return against an index, and your cash flows replayed into it"
+        subtitle={<>Your time-weighted return against an index, and your cash flows replayed into it<FxFallbackNote /></>}
         actions={
           <>
             <select aria-label="Benchmark" value={symbol} onChange={e => setSymbol(e.target.value)} style={{
@@ -339,10 +343,12 @@ export default function BenchmarkPage() {
                 note: 'you minus index, indexed to 100',
               },
               {
-                label: 'Your XIRR',
+                label: 'Your XIRR (p.a.)',
                 value: orDash(myXirr, n => `${(n * 100).toFixed(2)}%`),
                 accent: 'var(--amber)',
-                note: 'money-weighted',
+                // XIRR is annualised while the TWR beside it is cumulative: a
+                // +2 % month reads as ~27 % p.a. here, so the unit is stated.
+                note: 'money-weighted, annualised — short windows exaggerate it',
               },
               {
                 label: 'Max drawdown',

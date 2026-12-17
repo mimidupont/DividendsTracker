@@ -7,7 +7,7 @@ import { useAppData } from '@/hooks/useAppData'
 import { useProfile } from '@/lib/profile'
 import { useFx } from '@/hooks/useFx'
 import { useRateOn } from '@/hooks/useRateOn'
-import { PageShell, PageHeader, LoadingShell, EmptyState, MetricCards, Panel } from '@/components/PageShell'
+import { PageShell, PageHeader, LoadingShell, EmptyState, MetricCards, Panel, FxFallbackNote } from '@/components/PageShell'
 import Badge from '@/components/Badge'
 import Modal from '@/components/Modal'
 import RecordModal, { type RecordPreset } from '@/components/RecordModal'
@@ -115,6 +115,11 @@ export default function BondsPage() {
       }
     }), [bondHoldings, pendingIds, fx, today])
 
+  // Active bonds with nothing held: created without a purchase, or fully sold.
+  // Hidden from the table, they had no Buy or Archive button and their ISIN
+  // could not be added again (one row per ISIN per profile).
+  const emptyBonds = bondHoldings.filter(b => !pendingIds.has(b.id) && !(b.quantity > 0))
+
   const value = rows.reduce((s, r) => s + r.valueCZK, 0)
   const cost = rows.reduce((s, r) => s + r.costCZK, 0)
   const income = rows.reduce((s, r) => s + r.couponCZK, 0)
@@ -167,7 +172,9 @@ export default function BondsPage() {
     </> },
     { key: 'maturity', label: 'Matures', numeric: true, sortValue: r => r.b.maturity_date, render: r => <>
       {fmtISODate(r.b.maturity_date)}
-      <div style={{ fontSize: 10, color: 'var(--text3)' }}>{(daysBetween(today, r.b.maturity_date) / 365).toFixed(1)} years</div>
+      {r.b.maturity_date <= today
+        ? <div><Badge variant="amber">matured — record the redemption</Badge></div>
+        : <div style={{ fontSize: 10, color: 'var(--text3)' }}>{(daysBetween(today, r.b.maturity_date) / 365).toFixed(1)} years</div>}
     </> },
     { key: 'price', label: 'Clean price', numeric: true, sortValue: r => r.cleanPct, render: r => <>
       {fmtNum(r.cleanPct, 2)} %
@@ -204,7 +211,7 @@ export default function BondsPage() {
         eyebrow="Assets"
         accent="var(--c-bond)"
         title="Bonds & fixed income"
-        subtitle={<>Valued at clean price plus accrued interest{fxTs && <> · FX {fxTs}</>}.
+        subtitle={<>Valued at clean price plus accrued interest{fxTs && <> · FX {fxTs}</>}<FxFallbackNote />.
           Bond ETFs stay on <Link href="/holdings">Stocks &amp; ETFs</Link> — tag them “bond ETF” on <Link href="/allocation#classification">Allocation</Link> to count them as fixed income.</>}
         actions={<>
           <button type="button" onClick={refreshPrices} disabled={pxBusy} style={btnStyle('secondary')}>
@@ -214,6 +221,25 @@ export default function BondsPage() {
         </>}
       />
       {pxNotice && <Notice tone="blue">{pxNotice}</Notice>}
+
+      {emptyBonds.length > 0 && (
+        <Panel title="Bonds with no position">
+          <ul aria-label="Bonds with no position" style={{ listStyle: 'none', display: 'grid', gap: 8 }}>
+            {emptyBonds.map(b => (
+              <li key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, fontSize: 12, flexWrap: 'wrap' }}>
+                <span><span style={{ fontWeight: 500 }}>{b.name}</span> <span style={{ color: 'var(--text3)' }}>{b.isin} · nothing held</span></span>
+                <span style={{ whiteSpace: 'nowrap' }}>
+                  <button type="button" aria-label={`Buy ${b.name}`} title="Buy" onClick={() => setRecord({ kind: 'buy', asset: 'bond', bondId: b.id })} style={actionBtn}>+</button>
+                  <button type="button" aria-label={`Edit ${b.name}`} title="Edit terms / price" onClick={() => setEditing(b)} style={{ ...actionBtn, marginLeft: 4 }}>✎</button>
+                  <button type="button" aria-label={`Archive ${b.name}`} title="Archive" onClick={() =>
+                    schedule(b.id, b.name, () => updateScoped('bond_holdings', b.id, activeProfile?.id, { is_active: false }), reload)}
+                    style={{ ...actionBtn, marginLeft: 4, color: 'var(--red)' }}>✕</button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
 
       {rows.length === 0 ? (
         <EmptyState
@@ -308,14 +334,33 @@ function BondModal({ bond, onClose, onSaved }: { bond: BondHolding | null; onClo
     if (qty == null || qty < 0 || (qty > 0 && (buyPct == null || buyPct <= 0))) {
       setSaving(false); setError('Quantity and purchase price must be valid numbers.'); return
     }
-    // Create the bond with zero quantity, then record the purchase — so the
-    // ledger, the purchase price and its FX rate are all written.
-    const { data, error: insErr } = await supabase.from('bond_holdings')
-      .insert([{ ...terms, quantity: 0, profile_id: activeProfile.id }]).select('id').single()
-    if (insErr || !data) { setSaving(false); setError(insErr?.message ?? 'Could not create the bond.'); return }
-    if (qty > 0) {
-      const fxRate = form.currency === 'CZK' ? 1 : rateOn.rate
-      if (fxRate == null) { setSaving(false); setError(`No CZK/${form.currency} rate for ${form.purchase_date}.`); onSaved(); return }
+    // Check the purchase rate before writing anything: failing after the
+    // insert left a bond with nothing held behind.
+    const fxRate = form.currency === 'CZK' ? 1 : rateOn.rate
+    if (qty > 0 && fxRate == null) { setSaving(false); setError(`No CZK/${form.currency} rate for ${form.purchase_date}.`); return }
+
+    // One row per ISIN per profile. Reuse an archived or empty row (an earlier
+    // attempt whose purchase failed, or a bond sold off) instead of failing on
+    // the unique constraint; a bond still held is bought through Record.
+    const { data: found, error: findErr } = await supabase.from('bond_holdings')
+      .select('id, quantity').eq('profile_id', activeProfile.id).eq('isin', terms.isin).maybeSingle()
+    if (findErr) { setSaving(false); setError(findErr.message); return }
+    let data: { id: string } | null = null
+    if (found && found.quantity > 0) {
+      setSaving(false); setError('You already hold this bond — use + on its row to buy more.'); return
+    } else if (found) {
+      const { error: upErr } = await updateScoped('bond_holdings', found.id, activeProfile.id, { ...terms, is_active: true })
+      if (upErr) { setSaving(false); setError(upErr); return }
+      data = { id: found.id }
+    } else {
+      // Create the bond with zero quantity, then record the purchase — so the
+      // ledger, the purchase price and its FX rate are all written.
+      const { data: created, error: insErr } = await supabase.from('bond_holdings')
+        .insert([{ ...terms, quantity: 0, profile_id: activeProfile.id }]).select('id').single()
+      if (insErr || !created) { setSaving(false); setError(insErr?.message ?? 'Could not create the bond.'); return }
+      data = created
+    }
+    if (qty > 0 && fxRate != null) {
       const accrued = accruedInterest({ ...terms, coupon_freq: terms.coupon_freq } as BondHolding, form.purchase_date) * qty
       const { error: recErr } = await recordEvent(activeProfile.id, {
         kind: 'buy', asset_class: 'bond', bond_id: data.id, date: form.purchase_date, currency: form.currency,
@@ -323,7 +368,7 @@ function BondModal({ bond, onClose, onSaved }: { bond: BondHolding | null; onClo
       })
       if (recErr) {
         setSaving(false)
-        setError(isMissingFunction({ message: recErr }) ? recErr : `Bond created, but the purchase could not be recorded: ${recErr}`)
+        setError(isMissingFunction({ message: recErr }) ? recErr : `Bond saved, but the purchase could not be recorded: ${recErr}. Saving again retries the purchase.`)
         onSaved(); return
       }
     }

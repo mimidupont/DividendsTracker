@@ -38,7 +38,9 @@ async function getOrFetchRates(force = false): Promise<FxResult> {
 export function useFx() {
   const [fx, setFx]               = useState<Record<string, number>>(cached?.rates ?? DEFAULT_FX)
   const [fxLive, setFxLive]       = useState(cached?.live ?? false)
-  const [fxLoading, setFxLoading] = useState(false)
+  // Loading until the first answer when nothing is cached: starting at false
+  // made every cold page load flash "fallback rates" before the fetch began.
+  const [fxLoading, setFxLoading] = useState(cached == null)
   const [fxTs, setFxTs]           = useState<string | null>(null)
 
   useEffect(() => {

@@ -134,7 +134,7 @@ export default function FeeScannerPage() {
         accent="var(--c-stocks)"
         title="Fees"
         subtitle={<>Expense ratios, brokerage costs and long-run fee drag
-          {fxTs && <> · FX {fxTs}</>}{!fxLive && <span style={{ color: 'var(--amber)' }}> · fallback rates</span>}</>}
+          {fxTs && <> · FX {fxTs}</>}{!fxLive && !fxLoading && <span style={{ color: 'var(--amber)' }}> · fallback rates</span>}</>}
         actions={<button type="button" onClick={refreshFx} disabled={fxLoading} style={btnStyle('secondary')}>{fxLoading ? '⟳ FX…' : '↻ FX'}</button>}
       />
       <RouteTabs tabs={STOCK_TABS} />

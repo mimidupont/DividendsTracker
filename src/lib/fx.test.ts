@@ -81,3 +81,14 @@ describe('formatters refuse to render junk as data', () => {
     expect(fmtDate('2024-03-05')).toContain('2024')
   })
 })
+
+import { fxRateStrict } from './fx'
+describe('fxRateStrict', () => {
+  it('uses only the given table — no fallback to the built-in defaults', () => {
+    // An ECB table for a date without CHF must not answer with DEFAULT_FX.CHF.
+    expect(fxRateStrict('CHF', { USD: 21.5 })).toBeNull()
+    expect(fxRateStrict('USD', { USD: 21.5 })).toBe(21.5)
+    expect(fxRateStrict('GBp', { GBP: 29 })).toBe(29)   // per pound; callers fold the pence
+    expect(fxRateStrict('CZK', {})).toBe(1)
+  })
+})

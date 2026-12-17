@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Panel } from '@/components/PageShell'
 import { inputStyle } from '@/components/FormFields'
 import { useAppData } from '@/hooks/useAppData'
@@ -28,6 +28,13 @@ export default function ClassificationPanel() {
   const data = useAppData()
   const { activeProfile } = useProfile()
   const [drafts, setDrafts] = useState<Record<string, Partial<AssetMetadata>>>({})
+  // Unsaved edits belong to the profile they were made in. Kept across a
+  // profile switch, "Save" wrote them into the newly selected profile.
+  const [draftProfile, setDraftProfile] = useState<string | null>(activeProfile?.id ?? null)
+  useEffect(() => {
+    setDrafts({})
+    setDraftProfile(activeProfile?.id ?? null)
+  }, [activeProfile?.id])
   const [saving, setSaving] = useState(false)
   const [seeding, setSeeding] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
@@ -45,6 +52,7 @@ export default function ClassificationPanel() {
 
   const save = async () => {
     if (!activeProfile) return
+    if (draftProfile !== activeProfile.id) { setDrafts({}); setMsg('The profile changed — those edits were discarded.'); return }
     setSaving(true); setMsg(null)
     const rows = Object.entries(drafts).map(([symbol, d]) => {
       const cur = metaBy.get(symbol)

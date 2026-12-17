@@ -1,5 +1,5 @@
 'use client'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 const UNDO_MS = 5000
 
@@ -51,13 +51,22 @@ export function useUndoableDelete() {
     setPending(null)
   }, [])
 
-  // Leaving the page commits rather than silently dropping the delete.
+  // Leaving the page commits rather than silently dropping the delete. The
+  // reload then refreshes the shared data cache (other pages still showed the
+  // deleted row for up to five minutes); a failure can only be logged now.
   useEffect(() => () => {
     const p = pendingRef.current
-    if (p) { clearTimeout(p.timer); void p.commit() }
+    if (!p) return
+    clearTimeout(p.timer)
+    void p.commit().then(({ error }) => {
+      if (error) console.error(`[undo] could not delete ${p.label}: ${error}`)
+      p.onDone?.()
+    })
   }, [])
 
-  const pendingIds = new Set(pending ? [pending.id] : [])
+  // Memoised: callers key useMemos on it, and a new Set every render
+  // recomputed them all on every keystroke.
+  const pendingIds = useMemo(() => new Set(pending ? [pending.id] : []), [pending])
 
   const toast = (pending || error) ? (
     <div

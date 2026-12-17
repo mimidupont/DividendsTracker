@@ -24,6 +24,7 @@ export default function Modal({
   const titleId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
   const onCloseRef = useRef(onClose)
+  const downOnBackdrop = useRef(false)
   onCloseRef.current = onClose
 
   useEffect(() => {
@@ -61,7 +62,11 @@ export default function Modal({
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         backdropFilter: 'blur(1px)',
       }}
-      onClick={e => { if (e.target === e.currentTarget) onClose() }}
+      // Close only for a click that both starts and ends on the backdrop:
+      // selecting text in a field and releasing outside the panel used to
+      // close the form and lose everything typed.
+      onMouseDown={e => { downOnBackdrop.current = e.target === e.currentTarget }}
+      onClick={e => { if (e.target === e.currentTarget && downOnBackdrop.current) onClose(); downOnBackdrop.current = false }}
     >
       <div
         ref={panelRef}

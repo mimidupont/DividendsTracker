@@ -59,6 +59,8 @@ export default function Dashboard() {
 
   const { activeProfile } = useProfile()
   const { fx, fxLive, fxLoading, fxTs, refresh: refreshFx } = useFx()
+  // Not a warning while the first fetch is still on its way.
+  const fxFallback = !fxLive && !fxLoading
   const market = useMarketData()
   const cryptoPrices = useCryptoPrices()
   const { snapshots, saveSnapshot, getPLSummary, error: snapshotError } = usePortfolioSnapshots()
@@ -203,11 +205,11 @@ export default function Dashboard() {
   }
 
   return (
-    <PageShell>
+    <PageShell dataStatus={false}>
       {header}
 
       {/* Anything that would make the totals below wrong is stated, not hidden */}
-      {(error || !fxLive || market.state === 'error' || fxProblems.length > 0 || snapshotError) && (
+      {(error || fxFallback || market.state === 'error' || fxProblems.length > 0 || snapshotError) && (
         <div role="alert" style={{
           background: 'var(--amber-bg)', border: '1px solid var(--amber-bd)',
           color: 'var(--amber)', borderRadius: 10, padding: '10px 14px',
@@ -215,7 +217,7 @@ export default function Dashboard() {
         }}>
           {error && <div>⚠ Some data could not be loaded — totals are incomplete: {error}</div>}
           {snapshotError && <div>⚠ Snapshot history unavailable, so the P&amp;L windows below have nothing to compare against: {snapshotError}</div>}
-          {!fxLive && <div>⚠ Live FX unavailable — CZK values use fallback rates and are approximate.</div>}
+          {fxFallback && <div>⚠ Live FX unavailable — CZK values use fallback rates and are approximate.</div>}
           {market.state === 'error' && <div>⚠ Live prices unavailable — positions are valued at cost. {market.errorMsg}</div>}
           {fxProblems.length > 0 && (
             <div>
@@ -236,7 +238,8 @@ export default function Dashboard() {
             <div>
               <div style={labelCaps}>Net worth</div>
               <div className="num" style={{ fontFamily: "'Instrument Serif', serif", fontSize: 40, lineHeight: 1.05 }}>
-                {fmtCZK(totalNetWorth)}
+                {/* Unknown ≠ zero: with a failed load and nothing to show, Kč 0 would be a false reading. */}
+                {error && !hasAnything ? '—' : fmtCZK(totalNetWorth)}
               </div>
               <div style={{ marginTop: 8, fontSize: 11, color: signColor(totalGainCZK) }}>
                 {trendGlyph(totalGainCZK)} {fmtSignedCZK(totalGainCZK)} unrealised
@@ -392,7 +395,9 @@ export default function Dashboard() {
       {/* ── Asset class cards ───────────────────────────────────────────── */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, marginBottom: 14 }}>
         {cards.map(c => {
-          const pct = mixTotal > 0 && c.value > 0 ? (c.value / totalNetWorth) * 100 : null
+          // Gross assets, as in the mix bar above: dividing by net worth showed the
+          // same class at two shares, and over 100 % or negative with a mortgage.
+          const pct = mixTotal > 0 && c.value > 0 ? (c.value / mixTotal) * 100 : null
           return (
             <Link key={c.key} href={c.href} style={{ textDecoration: 'none', color: 'inherit' }}>
               <div style={{
@@ -406,7 +411,7 @@ export default function Dashboard() {
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--text3)', lineHeight: 1.6 }}>
                   {c.count === 0 ? 'Nothing yet — add one' : <>
-                    {pct != null && `${fmtShare(pct)} of net worth`}
+                    {pct != null && `${fmtShare(pct)} of gross assets`}
                     {c.pl != null && (
                       <div style={{ color: signColor(c.pl) }}>{fmtSignedCZK(c.pl)} ({fmtPct(c.plPct, 1)})</div>
                     )}
@@ -443,12 +448,12 @@ export default function Dashboard() {
 
       {/* ── Bottom row ──────────────────────────────────────────────────── */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>
-        <Panel title="Income streams (gross, forward)">
+        <Panel title="Income streams (forward, before tax)">
           {([
             { key: 'equity', label: 'Dividends', value: incomeClass.stock + incomeClass.etf, sub: `${holdings.filter(h => h.is_dividend_payer).length} payers`, color: ASSET_CLASS_COLORS.stock },
             { key: 'bond', label: 'Coupons', value: incomeClass.bond, sub: `${bondHoldings.length} bonds`, color: ASSET_CLASS_COLORS.bond },
             { key: 'cash', label: 'Interest', value: incomeClass.cash, sub: `${bankAccounts.length} accounts · before 15 % tax`, color: ASSET_CLASS_COLORS.cash },
-            { key: 'realestate', label: 'Rent', value: incomeClass.realestate, sub: 'before costs', color: ASSET_CLASS_COLORS.realestate },
+            { key: 'realestate', label: 'Rent', value: incomeClass.realestate, sub: 'after running costs', color: ASSET_CLASS_COLORS.realestate },
             { key: 'crypto', label: 'Staking', value: incomeClass.crypto, sub: `${cryptoHoldings.filter(c => c.staking_apy > 0).length} assets`, color: ASSET_CLASS_COLORS.crypto },
           ]).filter(s => s.value > 0 || s.key === 'equity' || s.key === 'cash').map(s => (
             <div key={s.key} style={{ marginBottom: 12 }}>

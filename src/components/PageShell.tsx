@@ -1,6 +1,8 @@
 'use client'
 import { useState } from 'react'
 import Sidebar from './Sidebar'
+import { useAppData } from '@/hooks/useAppData'
+import { useFx } from '@/hooks/useFx'
 
 /**
  * Standard page frame: sidebar + main column. Every page uses this, so width,
@@ -10,9 +12,15 @@ import Sidebar from './Sidebar'
 export function PageShell({
   children,
   maxWidth = 1200,
+  dataStatus = true,
 }: {
   children: React.ReactNode
   maxWidth?: number
+  /**
+   * Show the shared "data could not be loaded" banner. Off only for pages
+   * that state load errors in their own, more detailed warning block.
+   */
+  dataStatus?: boolean
 }) {
   const [navOpen, setNavOpen] = useState(false)
   return (
@@ -36,6 +44,7 @@ export function PageShell({
           <span style={{ width: 38 }} />
         </div>
         <main className="app-main" style={{ maxWidth: maxWidth + 72 }}>
+          {dataStatus && <DataErrorBanner />}
           {children}
         </main>
       </div>
@@ -91,6 +100,34 @@ export function LoadingShell({ label = 'Loading…' }: { label?: string }) {
  * Empty state. Many features start with zero rows, so every page explains
  * what to add rather than rendering a blank panel or a row of zeros.
  */
+/**
+ * A failed load is not "you own nothing": without this, a page whose query
+ * failed rendered its "add your first …" empty state, and re-adding the data
+ * created duplicates once the outage cleared.
+ */
+function DataErrorBanner() {
+  const { error, loading } = useAppData()
+  if (!error || loading) return null
+  return (
+    <div role="alert" style={{
+      background: 'var(--amber-bg)', border: '1px solid var(--amber-bd)', color: 'var(--amber)',
+      borderRadius: 10, padding: '10px 14px', marginBottom: 16, fontSize: 11, lineHeight: 1.6,
+    }}>
+      ⚠ Some data could not be loaded, so figures on this page may be incomplete: {error}
+    </div>
+  )
+}
+
+/**
+ * " · fallback FX" for a page subtitle, shown only once the live fetch has
+ * failed. Six pages converted EUR/USD at the built-in rates with no marker.
+ */
+export function FxFallbackNote() {
+  const { fxLive, fxLoading } = useFx()
+  if (fxLive || fxLoading) return null
+  return <span style={{ color: 'var(--amber)' }}> · fallback FX rates — CZK values approximate</span>
+}
+
 export function EmptyState({
   icon = '◎',
   title,
@@ -102,6 +139,13 @@ export function EmptyState({
   body: React.ReactNode
   action?: React.ReactNode
 }) {
+  // While a load has failed, "nothing here yet" may be false: say so and hold
+  // back the add button rather than invite the user to enter data twice.
+  const { error } = useAppData()
+  if (error) {
+    body = <>This may only look empty because some data could not be loaded. Reload the page before adding anything, so nothing is entered twice.</>
+    action = undefined
+  }
   return (
     <div style={{
       background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10,

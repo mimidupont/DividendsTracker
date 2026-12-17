@@ -193,9 +193,11 @@ async function snapshotProfile(
   profileId: string, fx: Record<string, number>, today: string
 ): Promise<Record<string, unknown>> {
   const [h, b, c, r, bonds, meta] = await Promise.all([
-    supabase.from('holdings').select('*').eq('profile_id', profileId),
+    // Sold positions stay at zero shares; the browser loader skips them too,
+    // so both snapshot writers value the same set of positions.
+    supabase.from('holdings').select('*').eq('profile_id', profileId).gt('shares', 0),
     supabase.from('bank_accounts').select('*').eq('profile_id', profileId).eq('is_active', true),
-    supabase.from('crypto_holdings').select('*').eq('profile_id', profileId),
+    supabase.from('crypto_holdings').select('*').eq('profile_id', profileId).gt('amount', 0),
     supabase.from('real_estate').select('*').eq('profile_id', profileId),
     supabase.from('bond_holdings').select('*').eq('profile_id', profileId).eq('is_active', true),
     supabase.from('asset_metadata').select('*').eq('profile_id', profileId),
@@ -273,9 +275,14 @@ async function withFreshBondPrices<T extends { id: string; isin: string; quantit
   for (const b of bonds) {
     const q = quotes[b.isin.toUpperCase()]
     if (!q || 'error' in q) { out.push(b); continue }
-    await supabase.from('bond_holdings')
+    const { error } = await supabase.from('bond_holdings')
       .update({ clean_price_pct: q.pricePct, price_date: q.priceDate, updated_at: new Date().toISOString() })
       .eq('id', b.id).eq('profile_id', profileId)
+    if (error) {
+      // Today's snapshot still uses the fetched price; log that the stored
+      // price did not move rather than dropping the error.
+      console.error(`[cron] could not store price for bond ${b.isin}: ${error.message}`)
+    }
     out.push({ ...b, clean_price_pct: q.pricePct, price_date: q.priceDate })
   }
   return out

@@ -57,6 +57,13 @@ describe('accruedInterest', () => {
     const frac = yearFraction(period.start, '2025-09-14', 'ACT/ACT', period, 2)
     expect(accruedInterest(b, '2025-09-14')).toBeCloseTo(10_000 * 0.045 * frac, 9)
   })
+  it('divides by the regular period, not the shortened first one (ICMA)', () => {
+    // Issued 1 Apr 2026, annual coupon every 1 Jul. Settling 1 May: 30 days
+    // accrued out of a regular 365-day period, not out of the 91-day stub.
+    const b = bond({ day_count: 'ACT/ACT', coupon_rate: 0.04, issue_date: '2026-04-01', maturity_date: '2030-07-01' })
+    expect(couponPeriod(b, '2026-05-01')).toEqual({ start: '2026-04-01', end: '2026-07-01' })
+    expect(accruedInterest(b, '2026-05-01')).toBeCloseTo(10_000 * 0.04 * 30 / 365, 9)
+  })
   it('counts 30E/360 in 30-day months', () => {
     expect(yearFraction('2025-01-31', '2025-03-31', '30E/360')).toBeCloseTo(60 / 360, 12)
   })
@@ -68,6 +75,17 @@ describe('valueBond', () => {
     expect(v.basis).toBe('market')
     expect(v.valueLocal).toBeCloseTo(10 * (10_000 * 1.01 + 180), 6)
     expect(v.costLocal).toBeCloseTo(10 * 10_000 * 0.98, 6)
+  })
+  it('includes accrued interest paid at purchase in cost', () => {
+    // Bought on 8 Nov 2025 at the market clean price of 101 % with 180 per
+    // bond accrued: on the purchase day the position is worth exactly its cost.
+    const b = bond({ clean_price_pct: 101, purchase_clean_price_pct: 101, purchase_accrued: 10 * 180 })
+    const v = valueBond(b, '2025-11-08')
+    expect(v.costLocal).toBeCloseTo(10 * (10_000 * 1.01 + 180), 6)
+    expect(v.valueLocal - v.costLocal).toBeCloseTo(0, 6)
+  })
+  it('treats a missing accrued-paid figure as zero (installs before migration 016)', () => {
+    expect(valueBond(bond({ purchase_accrued: null }), '2025-11-08').costLocal).toBeCloseTo(10 * 10_000 * 0.98, 6)
   })
   it('falls back to cost, and says so', () => {
     const v = valueBond(bond(), '2025-11-08')

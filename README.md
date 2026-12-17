@@ -70,7 +70,11 @@ rate is available it falls back to your saved projection for the nearest
 upcoming year. Yield is then income ÷ market value, so the yield and the income
 figure can never disagree.
 
-**Total return** = unrealised P&L + dividends received **net of withholding tax**.
+**Total return** = unrealised P&L + realised P&L from recorded sales + dividends
+received **net of withholding tax**. Realised P&L on Performance uses average cost,
+the same basis as a position's `avg_price` (a sale leaves the average unchanged);
+mixing it with FIFO realised gains would count the gap between the two methods
+twice. Activity lets you view realised P&L under FIFO or average cost.
 Reinvested (DRIP) dividends raise the cost basis by the reinvested amount, so
 they are not double-counted.
 
@@ -188,10 +192,13 @@ drops or rewrites an existing column.
 
 **Upgrading to this version:** run `supabase/migrations/010_frozen_fx.sql`,
 `011_bonds.sql`, `012_record_event.sql`, `013_property_details.sql`,
-`014_bank_interest_profile.sql` and
-`015_manual_price.sql` **in that order** (SQL Editor), then open Activity → *Backfill from holdings* once to create
+`014_bank_interest_profile.sql`, `015_manual_price.sql` and
+`016_record_event_fixes.sql` **in that order** (SQL Editor), then open Activity → *Backfill from holdings* once to create
 ledger rows and historical FX rates for positions entered before the ledger existed.
-Until 012 is run, the Record button reports that `record_event()` is missing.
+Until 012 is run, the Record button reports that `record_event()` is missing. 016
+makes crypto trades act on the wallet row you clicked and adds accrued interest
+paid on bond purchases to their cost; bonds bought before it keep a cost without
+that accrued interest.
 
 The schema creates one seed profile. Every table is scoped by `profile_id`, and
 the app needs at least one row in `profiles` — with none, all pages come up empty.

@@ -4,7 +4,7 @@ import type { RealEstate } from '@/lib/supabase'
 import { useAppData } from '@/hooks/useAppData'
 import { useProfile } from '@/lib/profile'
 import { useFx } from '@/hooks/useFx'
-import { PageShell, PageHeader, LoadingShell, EmptyState, MetricCards } from '@/components/PageShell'
+import { PageShell, PageHeader, LoadingShell, EmptyState, MetricCards, FxFallbackNote } from '@/components/PageShell'
 import Badge from '@/components/Badge'
 import Modal from '@/components/Modal'
 import { Field, FormGrid, FormActions, ErrorBox, NumberInput, Checkbox, inputStyle } from '@/components/FormFields'
@@ -47,7 +47,7 @@ export default function RealEstatePage() {
         eyebrow="Assets"
         accent="var(--c-realestate)"
         title="Real estate"
-        subtitle={<>All figures are your ownership share{fxTs && <> · FX {fxTs}</>}</>}
+        subtitle={<>All figures are your ownership share{fxTs && <> · FX {fxTs}</>}<FxFallbackNote /></>}
         actions={<>
           <button type="button" onClick={refreshFx} disabled={fxLoading} style={btnStyle('secondary')}>{fxLoading ? '⟳ FX…' : '↻ FX'}</button>
           <button type="button" onClick={() => setEditing('new')} style={btnStyle('primary')}>+ Add property</button>

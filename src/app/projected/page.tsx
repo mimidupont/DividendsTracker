@@ -23,7 +23,7 @@ import { tdR } from '@/lib/ui'
 export default function ProjectedPage() {
   const app = useAppData()
   const { projections, holdings, assetMetadata, loading } = app
-  const { fx, fxLive, fxTs } = useFx()
+  const { fx, fxLive, fxLoading, fxTs } = useFx()
   const market = useMarketData()
   const crypto = useCryptoPrices()
 
@@ -84,7 +84,7 @@ export default function ProjectedPage() {
         eyebrow="Income"
         title="Forecast"
         subtitle={<>Forward income from what you hold now{fxTs && <> · FX {fxTs}</>}
-          {!fxLive && <span style={{ color: 'var(--amber)' }}> · fallback rates</span>}</>}
+          {!fxLive && !fxLoading && <span style={{ color: 'var(--amber)' }}> · fallback rates</span>}</>}
       />
 
       {incomeRows.length === 0 && years.length === 0 ? (

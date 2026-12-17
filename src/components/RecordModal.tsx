@@ -19,6 +19,8 @@ export interface RecordPreset {
   asset?: AssetKind
   symbol?: string
   coinId?: string
+  /** The crypto_holdings row acted on — a coin held in two wallets is two rows. */
+  cryptoId?: string
   bondId?: string
   accountId?: string
 }
@@ -59,8 +61,12 @@ export default function RecordModal({
   const [name, setName] = useState('')
   const [newCcy, setNewCcy] = useState('USD')
   const [coinId, setCoinId] = useState(preset?.coinId ?? '')
-  const [bondId, setBondId] = useState(preset?.bondId ?? app.bondHoldings[0]?.id ?? '')
-  const [accountId, setAccountId] = useState(preset?.accountId ?? app.bankAccounts[0]?.id ?? '')
+  // '' means "the first one listed". useAppData() renders empty data first, so
+  // seeding these from app.bankAccounts[0] froze them at '' while the select
+  // showed the first account — and Deposit/Interest/bond Buy then failed with
+  // "Choose an account", with no way to re-pick a single listed account.
+  const [bondId, setBondId] = useState(preset?.bondId ?? '')
+  const [accountId, setAccountId] = useState(preset?.accountId ?? '')
   const [settleId, setSettleId] = useState('')
   const [qty, setQty] = useState('')
   const [price, setPrice] = useState('')
@@ -78,9 +84,26 @@ export default function RecordModal({
 
   const holding = held.find(h => h.symbol.toUpperCase() === symbol.trim().toUpperCase())
     ?? app.holdings.find(h => h.symbol.toUpperCase() === symbol.trim().toUpperCase())
-  const coin = app.cryptoHoldings.find(c => c.coin_id === coinId.trim())
-  const bond = app.bondHoldings.find(b => b.id === bondId)
-  const account = app.bankAccounts.find(a => a.id === accountId)
+  // The wallet row the user clicked, while the coin id still matches it.
+  const presetCoin = preset?.cryptoId ? app.cryptoHoldings.find(c => c.id === preset.cryptoId) : undefined
+  const walletRow = presetCoin && presetCoin.coin_id === coinId.trim().toLowerCase() ? presetCoin : undefined
+  const coin = walletRow ?? app.cryptoHoldings.find(c => c.coin_id === coinId.trim())
+  const bond = bondId ? app.bondHoldings.find(b => b.id === bondId) : app.bondHoldings[0]
+  const account = accountId ? app.bankAccounts.find(a => a.id === accountId) : app.bankAccounts[0]
+
+  // A dividend can arrive after the position was sold, when it is no longer in
+  // holdings: take its currency from the ledger or the dividend log instead of
+  // defaulting to USD (a CZK dividend booked as USD is ~20× too large).
+  const knownCcy = useMemo(() => {
+    const sym = symbol.trim().toUpperCase()
+    if (!sym) return undefined
+    return app.transactions.find(t => (t.symbol ?? '').toUpperCase() === sym)?.currency
+      ?? app.dividendsReceived.find(d => d.symbol.toUpperCase() === sym)?.currency
+  }, [symbol, app.transactions, app.dividendsReceived])
+  const [newCcyTouched, setNewCcyTouched] = useState(false)
+  useEffect(() => {
+    if (!newCcyTouched && knownCcy && CURRENCIES.includes(knownCcy.toUpperCase())) setNewCcy(knownCcy.toUpperCase())
+  }, [knownCcy, newCcyTouched])
 
   const isCash = kind === 'deposit' || kind === 'withdrawal' || kind === 'interest'
   const isTrade = kind === 'buy' || kind === 'sell'
@@ -154,7 +177,8 @@ export default function RecordModal({
       } else if (effAsset === 'crypto') {
         const id = coinId.trim().toLowerCase()
         if (!id) { setError('Enter the CoinGecko id (e.g. bitcoin).'); return }
-        event = { ...base, kind, asset_class: 'crypto', coin_id: id, symbol: symbol.trim().toUpperCase() || undefined,
+        event = { ...base, kind, asset_class: 'crypto', coin_id: id, crypto_id: walletRow?.id,
+          symbol: symbol.trim().toUpperCase() || undefined,
           name: name.trim() || undefined, quantity: q, price: p, fee: f, cash_account_id: settle }
       } else {
         if (!bond) { setError('Choose a bond (add it on the Bonds page first).'); return }
@@ -278,7 +302,7 @@ export default function RecordModal({
         )}
         {effAsset === 'bond' && (
           <Field label="Bond">
-            <select style={inputStyle} value={bondId} onChange={e => setBondId(e.target.value)}>
+            <select style={inputStyle} value={bond?.id ?? ''} onChange={e => setBondId(e.target.value)}>
               {app.bondHoldings.length === 0 && <option value="">No bonds yet — add one on the Bonds page</option>}
               {app.bondHoldings.map(b => <option key={b.id} value={b.id}>{b.name} · {b.isin}</option>)}
             </select>
@@ -286,7 +310,7 @@ export default function RecordModal({
         )}
         {effAsset === 'cash' && (
           <Field label="Account">
-            <select style={inputStyle} value={accountId} onChange={e => setAccountId(e.target.value)}>
+            <select style={inputStyle} value={account?.id ?? ''} onChange={e => setAccountId(e.target.value)}>
               {app.bankAccounts.length === 0 && <option value="">No accounts yet</option>}
               {app.bankAccounts.map(a => <option key={a.id} value={a.id}>{a.name} · {a.institution} ({a.currency})</option>)}
             </select>
@@ -299,11 +323,19 @@ export default function RecordModal({
             <input style={inputStyle} value={name} onChange={e => setName(e.target.value)} placeholder="Apple Inc." />
           </Field>
           <Field label="Trading currency">
-            <select style={inputStyle} value={newCcy} onChange={e => setNewCcy(e.target.value)}>
+            <select style={inputStyle} value={newCcy} onChange={e => { setNewCcy(e.target.value); setNewCcyTouched(true) }}>
               {CURRENCIES.map(c => <option key={c}>{c}</option>)}
             </select>
           </Field>
         </>)}
+        {/* Dividend on a position no longer held: its currency must be stated. */}
+        {effAsset === 'stock' && kind === 'dividend' && symbol.trim() && !holding && (
+          <Field label="Paid in" hint={knownCcy ? `Last recorded in ${knownCcy}` : 'Not held now — choose the currency it was paid in'}>
+            <select style={inputStyle} value={newCcy} onChange={e => { setNewCcy(e.target.value); setNewCcyTouched(true) }}>
+              {CURRENCIES.map(c => <option key={c}>{c}</option>)}
+            </select>
+          </Field>
+        )}
         {effAsset === 'crypto' && kind === 'buy' && coinId.trim() && !coin && (<>
           <Field label="Symbol (new coin)">
             <input style={inputStyle} value={symbol} onChange={e => setSymbol(e.target.value.toUpperCase())} placeholder="BTC" />
