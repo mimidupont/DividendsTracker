@@ -87,6 +87,8 @@ export interface RecordEvent {
   exchange?: string | null
   is_dividend_payer?: boolean
   coin_id?: string
+  /** crypto_holdings row to act on (migration 016); without it the oldest non-empty row for the coin. */
+  crypto_id?: string
   bond_id?: string
   account_id?: string
   quantity?: number

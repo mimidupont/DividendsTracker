@@ -32,3 +32,12 @@ describe('benchmark return', () => {
     expect(shadow[shadow.length - 1].valueCZK).toBeCloseTo(1_100_000, 6)
   })
 })
+
+import { BENCHMARK_OPTIONS } from './benchmark'
+describe('BENCHMARK_OPTIONS', () => {
+  it('states the currency each listing trades in', () => {
+    // IWDA is fetched as IWDA.AS (Euronext Amsterdam, EUR). Converting it at
+    // USD rates turned every EUR/USD move into fake index performance.
+    expect(BENCHMARK_OPTIONS.find(b => b.symbol === 'IWDA')?.currency).toBe('EUR')
+  })
+})

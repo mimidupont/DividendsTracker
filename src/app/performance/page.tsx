@@ -11,7 +11,8 @@ import { useMarketData } from '@/hooks/useMarketData'
 import { btnStyle, signColor } from '@/lib/ui'
 import { useAppData } from '@/hooks/useAppData'
 import { positionsMetrics, portfolioTotals, type PositionMetrics } from '@/lib/portfolio'
-import { paymentCZK } from '@/lib/dividends'
+import { paymentCZK, monthlyTotals } from '@/lib/dividends'
+import { todayISO } from '@/lib/date'
 import { summarise } from '@/lib/transactions'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -21,7 +22,7 @@ import {
 type Row = PositionMetrics & { divIncome: number; totalReturn: number; totalReturnPct: number | null }
 
 export default function PerformancePage() {
-  const { holdings, projections, dividendsReceived, transactions, loading, error } = useAppData()
+  const { holdings, projections, dividendsReceived, transactions, loading } = useAppData()
   const { fx, fxLive, fxLoading, fxTs, refresh: refreshFx } = useFx()
   const market = useMarketData()
 
@@ -49,28 +50,27 @@ export default function PerformancePage() {
   const heldSymbols = new Set(holdings.map(h => h.symbol))
   const divOnHeld = divCZK.filter(x => heldSymbols.has(x.d.symbol)).reduce((s, x) => s + x.czk, 0)
   const divAll = divCZK.reduce((s, x) => s + x.czk, 0)
-  // Realised P&L from the ledger (FIFO, each leg at its own rate). Counting
-  // dividends from positions already sold without their realised gain or loss
-  // overstated total return whenever the sale was at a loss.
-  const realised = useMemo(() => summarise(transactions.filter(t => t.asset_class === 'stock')).realizedPLCZK, [transactions])
+  // Realised P&L from the ledger, each leg at its own rate. Counting dividends
+  // from positions already sold without their realised gain or loss overstated
+  // total return whenever the sale was at a loss.
+  //
+  // Average cost, not FIFO: unrealised P&L above uses holdings.avg_price, which
+  // a sale leaves unchanged. Pairing that with FIFO realised gains counted the
+  // gap between the two methods twice (buy 10 @ 100, 10 @ 200, sell 10 @ 200
+  // showed +1 500 where the cash says +1 000). The tax view stays on FIFO.
+  const realised = useMemo(() => summarise(transactions.filter(t => t.asset_class === 'stock'), undefined, 'avg').realizedPLCZK, [transactions])
   const hasLedger = transactions.some(t => t.type === 'sell' && t.asset_class === 'stock')
   const totalReturnCZK = totals.plCZK + realised + divAll
   const winners = rows.filter(r => r.plCZK > 0).length
   const losers  = rows.filter(r => r.plCZK < 0).length
 
-  // Monthly net dividends, last 12 months
-  const monthly: Record<string, number> = {}
-  for (const x of divCZK) {
-    const key = x.d.payment_date.slice(0, 7)
-    monthly[key] = (monthly[key] ?? 0) + x.czk
-  }
-  const monthlyChart = Object.entries(monthly)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .slice(-12)
-    .map(([month, amount]) => {
+  // Monthly net dividends over the last 12 calendar months (empty months shown)
+  const monthlyChart = monthlyTotals(divCZK.map(x => ({ date: x.d.payment_date, amount: x.czk })), todayISO())
+    .map(({ month, amount }) => {
       const [y, m] = month.split('-').map(Number)
       return { month: new Date(y, m - 1, 1).toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }), amount: Math.round(amount) }
     })
+  const anyDividendIn12m = monthlyChart.some(x => x.amount !== 0)
 
   const plChartData = [...rows]
     .sort((a, b) => b.plCZK - a.plCZK)
@@ -115,9 +115,8 @@ export default function PerformancePage() {
         subtitle={<span style={{ display: 'inline-flex', gap: 10, flexWrap: 'wrap' }}>
           {holdings.length} positions · values in CZK
           {fxTs && <span>· FX {fxTs}</span>}
-          {!fxLive && <span style={{ color: 'var(--amber)' }}>· FX fallback rates</span>}
+          {!fxLive && !fxLoading && <span style={{ color: 'var(--amber)' }}>· FX fallback rates</span>}
           <MarketStatus state={market.state} fetchedAt={market.fetchedAt} errorMsg={market.errorMsg} />
-          {error && <span style={{ color: 'var(--amber)' }}>⚠ {error}</span>}
         </span>}
         actions={<>
           <button type="button" onClick={refreshFx} disabled={fxLoading} style={btnStyle('secondary')}>{fxLoading ? '⟳ FX…' : '↻ FX'}</button>
@@ -135,7 +134,7 @@ export default function PerformancePage() {
           { label: 'Unrealised P&L', value: fmtSignedCZK(totals.plCZK), color: signColor(totals.plCZK), accent: signColor(totals.plCZK),
             note: <>{fmtPct(totals.plPct)} on cost{totals.fxPLCZK !== 0 && <> · FX {fmtSignedCZK(totals.fxPLCZK)}</>}</> },
           { label: 'Realised P&L', value: hasLedger ? fmtSignedCZK(realised) : '—', color: signColor(hasLedger ? realised : null), accent: 'var(--border3)',
-            note: hasLedger ? 'from recorded sales (FIFO)' : 'no sales recorded' },
+            note: hasLedger ? 'from recorded sales (average cost, as the positions)' : 'no sales recorded' },
           { label: 'Dividends received', value: fmtCZK(divAll), accent: 'var(--c-income)',
             note: <>net of withholding · {dividendsReceived.length} payments{divAll !== divOnHeld && <> · {fmtCZK(divAll - divOnHeld)} from sold positions</>}</> },
           { label: 'Total return', value: fmtSignedCZK(totalReturnCZK), color: signColor(totalReturnCZK), accent: signColor(totalReturnCZK),
@@ -167,9 +166,9 @@ export default function PerformancePage() {
           </Panel>
 
           <Panel title="Dividends received, net (last 12 months)">
-            {monthlyChart.length === 0 ? (
+            {!anyDividendIn12m ? (
               <div style={{ height: 220, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text3)', fontSize: 12 }}>
-                No dividends logged yet
+                No dividends logged in the last 12 months
               </div>
             ) : (
               <div role="img" aria-label="Net dividends per month">

@@ -408,7 +408,9 @@ export function buildPositions(
       liquidityTier: coerceTier(b.liquidity_tier, bondLiquidity(b, today)),
       annualIncomeCZK: toCZK(annualCouponLocal(b, today), b.currency, fx),
       isLiability: false,
-      isLivePrice: v.isMarketPrice || v.basis === 'redemption' || v.basis === 'par',
+      // Par is a real price only at maturity. A bond with no price and no
+      // purchase price is valued at par as a guess, and must say so.
+      isLivePrice: v.isMarketPrice || v.basis === 'redemption' || (v.basis === 'par' && b.maturity_date <= today),
       // A redeemable savings bond can be cashed at par, so its price does not
       // move with yields.
       duration: b.redeemable_early ? 0 : risk?.modified ?? null,

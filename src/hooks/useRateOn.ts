@@ -1,6 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
-import { fetchHistoricalFx, fxRate, normalizeCurrencyCode } from '@/lib/fx'
+import { fetchHistoricalFx, fxRate, fxRateStrict, normalizeCurrencyCode } from '@/lib/fx'
 import { todayISO } from '@/lib/date'
 import { useFx } from './useFx'
 
@@ -21,7 +21,7 @@ const cache = new Map<string, { rates: Record<string, number>; rateDate: string 
  * is available, so the form can ask the user to type it.
  */
 export function useRateOn(currency: string, date: string): RateOn {
-  const { fx, fxLive } = useFx()
+  const { fx, fxLive, fxLoading } = useFx()
   const ccy = normalizeCurrencyCode(currency)
   const [state, setState] = useState<RateOn>({ rate: null, source: '', loading: false })
 
@@ -30,14 +30,19 @@ export function useRateOn(currency: string, date: string): RateOn {
     if (!ccy) { setState({ rate: null, source: '', loading: false }); return }
     if (ccy === 'CZK') { setState({ rate: 1, source: 'CZK', loading: false }); return }
     if (!date || date >= todayISO()) {
-      const r = fxRate(ccy, fx)
-      setState({ rate: r, source: fxLive ? "today's live rate" : 'fallback rate — check it', loading: false })
+      // Only a live rate is offered. The built-in fallback is months old; once
+      // pre-filled it was saved as fx_rate_czk and frozen into the cost basis.
+      if (!fxLive) {
+        setState({ rate: null, source: fxLoading ? 'looking up…' : 'live rate unavailable — enter it', loading: fxLoading })
+        return
+      }
+      setState({ rate: fxRate(ccy, fx), source: "today's live rate", loading: false })
       return
     }
     const key = date
     const apply = (h: { rates: Record<string, number>; rateDate: string } | null) => {
       if (cancelled) return
-      const r = h ? fxRate(ccy, h.rates) : null
+      const r = h ? fxRateStrict(ccy, h.rates) : null
       setState({
         rate: r,
         source: r != null ? `ECB rate on ${h!.rateDate}` : 'no historical rate — enter it',
@@ -48,7 +53,7 @@ export function useRateOn(currency: string, date: string): RateOn {
     setState(s => ({ ...s, loading: true }))
     fetchHistoricalFx(date).then(h => { cache.set(key, h); apply(h) })
     return () => { cancelled = true }
-  }, [ccy, date, fx, fxLive])
+  }, [ccy, date, fx, fxLive, fxLoading])
 
   return state
 }

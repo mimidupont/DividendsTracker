@@ -6,7 +6,7 @@ import { useProfile } from '@/lib/profile'
 import { useFx } from '@/hooks/useFx'
 import { useCryptoPrices } from '@/hooks/useCryptoPrices'
 import { useMarketData } from '@/hooks/useMarketData'
-import { PageShell, PageHeader, LoadingShell, EmptyState, MetricCards, Panel } from '@/components/PageShell'
+import { PageShell, PageHeader, LoadingShell, EmptyState, MetricCards, Panel, FxFallbackNote } from '@/components/PageShell'
 import Badge from '@/components/Badge'
 import Modal from '@/components/Modal'
 import RecordModal, { type RecordPreset } from '@/components/RecordModal'
@@ -84,8 +84,8 @@ export default function CryptoPage() {
     </> : '—' },
     { key: 'actions', label: '', align: 'center', render: r => (
       <span style={{ whiteSpace: 'nowrap' }}>
-        <button type="button" aria-label={`Buy more ${r.c.symbol}`} title="Buy" onClick={() => setRecord({ kind: 'buy', asset: 'crypto', coinId: r.c.coin_id })} style={actionBtn}>+</button>
-        <button type="button" aria-label={`Sell ${r.c.symbol}`} title="Sell" onClick={() => setRecord({ kind: 'sell', asset: 'crypto', coinId: r.c.coin_id })} style={{ ...actionBtn, marginLeft: 4 }}>−</button>
+        <button type="button" aria-label={`Buy more ${r.c.symbol}`} title="Buy" onClick={() => setRecord({ kind: 'buy', asset: 'crypto', coinId: r.c.coin_id, cryptoId: r.c.id })} style={actionBtn}>+</button>
+        <button type="button" aria-label={`Sell ${r.c.symbol}`} title="Sell" onClick={() => setRecord({ kind: 'sell', asset: 'crypto', coinId: r.c.coin_id, cryptoId: r.c.id })} style={{ ...actionBtn, marginLeft: 4 }}>−</button>
         <button type="button" aria-label={`Edit ${r.c.symbol}`} title="Edit" onClick={() => setEditing(r.c)} style={{ ...actionBtn, marginLeft: 4 }}>✎</button>
         <button type="button" aria-label={`Delete ${r.c.symbol}`} title="Delete (mistake)" onClick={() =>
           schedule(r.c.id, r.c.symbol, () => deleteScoped('crypto_holdings', r.c.id, activeProfile?.id), reload)}
@@ -104,7 +104,7 @@ export default function CryptoPage() {
         eyebrow="Assets"
         accent="var(--c-crypto)"
         title="Crypto"
-        subtitle={<>Priced in USD via CoinGecko, valued in CZK{fxTs && <> · FX {fxTs}</>}</>}
+        subtitle={<>Priced in USD via CoinGecko, valued in CZK{fxTs && <> · FX {fxTs}</>}<FxFallbackNote /></>}
         actions={<>
           <button type="button" onClick={refreshFx} disabled={fxLoading} style={btnStyle('secondary')}>{fxLoading ? '⟳ FX…' : '↻ FX'}</button>
           {coins.length > 0 && (

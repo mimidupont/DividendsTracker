@@ -175,6 +175,12 @@ export interface BondHolding {
   purchase_clean_price_pct: number | null
   /** CZK per unit of `currency` on the purchase date. */
   purchase_fx_czk: number | null
+  /**
+   * Accrued interest (AÚV) paid on top of the clean price for the bonds still
+   * held, in `currency` (migration 016). Part of the cost; absent on older
+   * installs, where it counts as zero.
+   */
+  purchase_accrued?: number | null
   /** Last known clean price, % of par. Null → valued at purchase price / par. */
   clean_price_pct: number | null
   price_date: string | null

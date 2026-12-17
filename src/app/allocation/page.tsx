@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { PageShell, PageHeader, LoadingShell, EmptyState, MetricCards, Panel, Tabs } from '@/components/PageShell'
+import { PageShell, PageHeader, LoadingShell, EmptyState, MetricCards, Panel, Tabs, FxFallbackNote } from '@/components/PageShell'
 import { fmtCZK, fmtShare } from '@/lib/fx'
 import { useFx } from '@/hooks/useFx'
 import { useMarketData } from '@/hooks/useMarketData'
@@ -120,7 +120,7 @@ export default function AllocationPage() {
       <PageHeader
         eyebrow="Analysis"
         title="Allocation & exposure"
-        subtitle={<>Every asset you own, by class, currency, sector and region{fxTs && <> · FX {fxTs}</>}</>}
+        subtitle={<>Every asset you own, by class, currency, sector and region{fxTs && <> · FX {fxTs}</>}<FxFallbackNote /></>}
         actions={<button type="button" onClick={refreshFx} disabled={fxLoading} style={btnStyle('secondary')}>{fxLoading ? '⟳ FX…' : '↻ FX'}</button>}
       />
 

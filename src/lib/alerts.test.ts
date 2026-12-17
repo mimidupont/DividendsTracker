@@ -110,3 +110,18 @@ describe('classification seed', () => {
     expect(seedFor('ZZZZ')).toBeUndefined()
   })
 })
+
+describe('matured bonds', () => {
+  const bond = { id: 'b1', name: 'CZGB 2026', quantity: 10, maturity_date: '2026-09-15', clean_price_pct: null, price_date: null, redeemable_early: false }
+  const run = (b: typeof bond) => attentionItems({
+    positions: [], accounts: [], bonds: [b] as never, holdings: [], metadata: [],
+    costFxUnknown: [], snapshotBlockedBy: [], today: TODAY,
+  })
+  it('warns when a bond past maturity is still held', () => {
+    const a = run(bond)
+    expect(a.find(x => x.id === 'bond-matured-b1')?.level).toBe('warn')
+  })
+  it('says nothing once it is redeemed', () => {
+    expect(run({ ...bond, quantity: 0 }).map(x => x.id)).not.toContain('bond-matured-b1')
+  })
+})

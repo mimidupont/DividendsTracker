@@ -75,6 +75,20 @@ export function fxRate(ccy: string, fx: Record<string, number> = DEFAULT_FX): nu
   return typeof rate === 'number' && isFinite(rate) && rate > 0 ? rate : null
 }
 
+/**
+ * CZK per 1 unit of `ccy` from `table` only — no fallback to DEFAULT_FX.
+ *
+ * For a historical table (an ECB fixing for a date): a currency missing from
+ * it has no rate on that day, and substituting today's built-in default while
+ * labelling it "ECB rate on …" would freeze a made-up rate into a transaction.
+ */
+export function fxRateStrict(ccy: string, table: Record<string, number>): number | null {
+  const code = normalizeCurrencyCode(ccy)
+  if (code === 'CZK') return 1
+  const rate = table[code]
+  return typeof rate === 'number' && isFinite(rate) && rate > 0 ? rate : null
+}
+
 /** True when we can convert this currency (used to flag unreliable totals). */
 export const hasFxRate = (ccy: string, fx: Record<string, number> = DEFAULT_FX): boolean =>
   fxRate(ccy, fx) !== null

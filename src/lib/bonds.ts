@@ -130,7 +130,13 @@ export function yearFraction(
 export function accruedInterest(bond: BondTerms, settle: string): number {
   const period = couponPeriod(bond, settle)
   if (!period || bond.coupon_rate <= 0) return 0
-  const frac = yearFraction(period.start, settle, bond.day_count, period, bond.coupon_freq)
+  // Accrual runs from the period start (the issue date in a short first
+  // period), but ICMA's denominator is always the *regular* period's length.
+  // Dividing by the shortened period overstated accrued interest — about 4×
+  // for a bond issued a quarter before an annual coupon.
+  const anchorDay = parse(bond.maturity_date)?.getUTCDate()
+  const regular = { start: addMonths(period.end, -12 / bond.coupon_freq, anchorDay), end: period.end }
+  const frac = yearFraction(period.start, settle, bond.day_count, regular, bond.coupon_freq)
   return bond.face_value * bond.coupon_rate * frac
 }
 
@@ -147,9 +153,12 @@ export interface BondValuation {
   accruedLocal: number
   /** Dirty value of the whole position, bond currency. */
   valueLocal: number
-  /** Cost of the whole position (clean price paid × par), bond currency. */
+  /** Cost of the whole position (clean price paid × par, plus accrued interest paid), bond currency. */
   costLocal: number
 }
+
+const positiveOrZero = (n: number | null | undefined): number =>
+  n != null && isFinite(n) && n > 0 ? n : 0
 
 export function valueBond(bond: BondHolding, settle: string): BondValuation {
   const matured = bond.maturity_date <= settle
@@ -176,7 +185,10 @@ export function valueBond(bond: BondHolding, settle: string): BondValuation {
     basis,
     accruedLocal: accruedPer * bond.quantity,
     valueLocal: principal * cleanPct / 100 + accruedPer * bond.quantity,
-    costLocal: principal * paidPct / 100,
+    // Accrued interest paid at purchase is part of what the bonds cost. Left
+    // out, a bond bought between coupons showed that interest as an instant
+    // gain and then counted it again when the full coupon arrived.
+    costLocal: principal * paidPct / 100 + positiveOrZero(bond.purchase_accrued),
   }
 }
 

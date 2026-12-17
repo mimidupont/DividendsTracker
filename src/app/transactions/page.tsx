@@ -10,9 +10,9 @@ import { Notice } from '@/components/FormFields'
 import { useAppData } from '@/hooks/useAppData'
 import { useProfile } from '@/lib/profile'
 import type { Transaction, TransactionType } from '@/lib/supabase'
-import { fmtCZK, fmtSignedCZK, fmtNum, fetchHistoricalFx, fxRate, normalizeCurrencyCode } from '@/lib/fx'
+import { fmtCZK, fmtSignedCZK, fmtNum, fetchHistoricalFx, fxRateStrict, normalizeCurrencyCode } from '@/lib/fx'
 import { fmtISODate, todayISO, yearOf } from '@/lib/date'
-import { summarise, runningBalance, realizedPL, czkOf, backfillRows, backfillKey } from '@/lib/transactions'
+import { summarise, runningBalance, realizedPL, czkOf, backfillRows, existingLedgerCounts } from '@/lib/transactions'
 import { deleteScoped, insertScoped } from '@/lib/db'
 import { czechTaxView, CZ_PROCEEDS_EXEMPTION_CZK, CZ_TIME_TEST_CAP_CZK } from '@/lib/tax'
 import { tdR, tdL, th, btnStyle, actionBtn, signColor } from '@/lib/ui'
@@ -60,7 +60,7 @@ export default function TransactionsPage() {
 
   // Summaries always run over the full history: realized P&L needs the buy
   // rows that establish cost basis, which a filtered view would hide.
-  const summary = useMemo(() => summarise(transactions, currentYear), [transactions, currentYear])
+  const summary = useMemo(() => summarise(transactions, currentYear, method), [transactions, currentYear, method])
   const balances = useMemo(() => runningBalance(transactions), [transactions])
   const lots = useMemo(() => realizedPL(transactions, method), [transactions, method])
 
@@ -90,11 +90,12 @@ export default function TransactionsPage() {
       for (let i = 0; i < list.length; i += 6) {
         await Promise.all(list.slice(i, i + 6).map(async d => { tables[d] = (await fetchHistoricalFx(d))?.rates ?? null }))
       }
-      const existingKeys = new Set(allTxns.filter(t => (t.notes ?? '').startsWith('backfilled'))
-        .map(t => backfillKey(t.type, t.symbol, t.txn_date, t.quantity)))
+      // Every buy and dividend already in the ledger counts — not only earlier
+      // backfills — so rows written by Record and DRIP are not added twice.
+      const existing = existingLedgerCounts(allTxns)
       const { rows, skipped } = backfillRows({
-        holdings, lots: holdingLots, dividends: dividendsReceived, existingKeys, today,
-        rateOn: (ccy, date) => normalizeCurrencyCode(ccy) === 'CZK' ? 1 : tables[date] ? fxRate(ccy, tables[date]!) : null,
+        holdings, lots: holdingLots, dividends: dividendsReceived, existing, today,
+        rateOn: (ccy, date) => normalizeCurrencyCode(ccy) === 'CZK' ? 1 : tables[date] ? fxRateStrict(ccy, tables[date]!) : null,
       })
       if (rows.length === 0 && skipped.length === 0) { setNotice('Nothing new to backfill — the ledger already covers these.'); return }
       const { error } = await insertScoped('transactions', activeProfile.id, rows)
@@ -151,7 +152,7 @@ export default function TransactionsPage() {
               value: fmtSignedCZK(summary.realizedPLCZK),
               accent: signColor(summary.realizedPLCZK),
               color: signColor(summary.realizedPLCZK),
-              note: `${lots.filter(l => yearOf(l.sellDate) === currentYear).length} lots sold`,
+              note: `${lots.filter(l => yearOf(l.sellDate) === currentYear).length} lots sold · ${method === 'fifo' ? 'FIFO' : 'average cost'}`,
             },
             { label: `Fees ${currentYear}`, value: fmtCZK(summary.feesCZK), accent: 'var(--border3)', note: `tax ${fmtCZK(summary.taxCZK)}` },
           ]}
@@ -250,8 +251,10 @@ export default function TransactionsPage() {
                         <td style={tdL}>
                           <span style={{
                             fontSize: 10, padding: '2px 8px', borderRadius: 4,
-                            background: TYPE_COLORS[t.type] + '18', color: TYPE_COLORS[t.type],
-                            border: `1px solid ${TYPE_COLORS[t.type]}30`, textTransform: 'capitalize',
+                            // The colours are CSS variables, so a hex alpha suffix
+                            // ("var(--c-cash)18") was invalid and dropped; mix instead.
+                            background: `color-mix(in srgb, ${TYPE_COLORS[t.type]} 9%, transparent)`, color: TYPE_COLORS[t.type],
+                            border: `1px solid color-mix(in srgb, ${TYPE_COLORS[t.type]} 19%, transparent)`, textTransform: 'capitalize',
                           }}>{t.type}</span>
                           {t.is_external && (
                             <span style={{ marginLeft: 5, fontSize: 10, color: 'var(--text3)' }} title="External: money crossing the boundary of your wealth">external</span>

@@ -355,11 +355,11 @@ export interface LedgerSummary {
  * discard the buy rows that establish the cost basis, so a sale of shares
  * bought in an earlier year would be measured against nothing.
  */
-export function summarise(txns: Transaction[], year?: number): LedgerSummary {
+export function summarise(txns: Transaction[], year?: number, method: 'fifo' | 'avg' = 'fifo'): LedgerSummary {
   const inYear = (date: string) => year == null || Number(date.slice(0, 4)) === year
   const rows = txns.filter(t => inYear(t.txn_date))
 
-  const realizedCZK = realizedPL(txns)
+  const realizedCZK = realizedPL(txns, method)
     .filter(l => inYear(l.sellDate))
     .reduce((s, l) => s + l.gainCZK, 0)
 
@@ -412,16 +412,39 @@ export interface BackfillInput {
   holdings: { id: string; symbol: string; shares: number; avg_price: number; currency: string; purchase_date: string | null }[]
   lots: { holding_id: string | null; symbol: string; shares: number; purchase_price: number; purchase_date: string | null; fx_rate_czk?: number | null }[]
   dividends: { symbol: string; payment_date: string; shares_held: number; amount_per_share: number; gross_amount: number; withholding_tax: number | null; currency: string; fx_rate_czk?: number | null }[]
-  /** Already-backfilled keys (see backfillKey), skipped for idempotency. */
-  existingKeys: Set<string>
+  /**
+   * How many ledger rows already exist per backfillKey (see existingLedgerCounts).
+   * Each existing row covers one lot or dividend, so the backfill neither
+   * duplicates rows written by Record nor repeats an earlier backfill.
+   */
+  existing: Map<string, number>
   /** CZK per unit of currency on a date, or null when unknown. */
   rateOn: (currency: string, date: string) => number | null
   today: string
 }
 
-/** Identity of a backfilled row: two lots bought the same day differ by quantity. */
-export const backfillKey = (type: string, symbol: string | null, date: string, quantity: number | null | undefined) =>
-  `${type}::${symbol ?? ''}::${date}::${quantity != null ? Number(quantity).toFixed(6) : ''}`
+/**
+ * Identity of a ledger row for backfill matching: type, ticker and date.
+ *
+ * Quantity is deliberately not part of it. Record writes a dividend row with
+ * no quantity while the dividend log has `shares_held`, and a split rescales
+ * lots but not the original buy rows, so matching on quantity re-added every
+ * Record-entered dividend and every pre-split buy. Two lots on the same day
+ * are told apart by counting (see `existing`), not by size.
+ */
+export const backfillKey = (type: string, symbol: string | null, date: string) =>
+  `${type}::${(symbol ?? '').toUpperCase()}::${date}`
+
+/** Ledger rows already present per backfillKey, for `BackfillInput.existing`. */
+export function existingLedgerCounts(txns: Pick<Transaction, 'type' | 'symbol' | 'txn_date'>[]): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const t of txns) {
+    if (t.type !== 'buy' && t.type !== 'dividend') continue
+    const k = backfillKey(t.type, t.symbol, t.txn_date)
+    out.set(k, (out.get(k) ?? 0) + 1)
+  }
+  return out
+}
 
 export interface BackfillResult {
   rows: Record<string, unknown>[]
@@ -439,12 +462,14 @@ export interface BackfillResult {
 export function backfillRows(input: BackfillInput): BackfillResult {
   const rows: Record<string, unknown>[] = []
   const skipped: BackfillResult['skipped'] = []
+  // Consumed as rows are matched; a copy, so the caller's map is not mutated.
+  const remaining = new Map(input.existing)
   const push = (type: string, symbol: string, date: string, currency: string, row: Record<string, unknown>, rateHint?: number | null) => {
-    const key = backfillKey(type, symbol, date, row.quantity as number | null)
-    if (input.existingKeys.has(key)) return
+    const key = backfillKey(type, symbol, date)
+    const have = remaining.get(key) ?? 0
+    if (have > 0) { remaining.set(key, have - 1); return }
     const rate = rateHint != null && rateHint > 0 ? rateHint : input.rateOn(currency, date)
     if (rate == null) { skipped.push({ what: `${type} ${symbol}`, date, currency }); return }
-    input.existingKeys.add(key)
     rows.push({ ...row, txn_date: date, symbol, currency, fx_rate_czk: rate, is_external: false })
   }
 

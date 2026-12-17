@@ -199,7 +199,7 @@ describe('contributionsVsGrowth', () => {
   })
 })
 
-import { backfillRows, backfillKey } from './transactions'
+import { backfillRows, backfillKey, existingLedgerCounts } from './transactions'
 
 describe('backfillRows', () => {
   const base = {
@@ -214,21 +214,55 @@ describe('backfillRows', () => {
   const rates: Record<string, number> = { '2020-01-15': 22.7, '2025-06-01': 21.9 }
 
   it('writes one buy per lot at that date\'s rate, plus the unlotted residual', () => {
-    const r = backfillRows({ ...base, existingKeys: new Set(), rateOn: (_c, d) => rates[d] ?? null })
+    const r = backfillRows({ ...base, existing: new Map(), rateOn: (_c, d) => rates[d] ?? null })
     expect(r.rows).toHaveLength(3)
     expect(r.rows.map(x => x.fx_rate_czk)).toEqual([22.7, 21.9, 22.7])
     expect(r.rows[2].quantity).toBe(5)
   })
 
   it('skips — never guesses — when a historical rate is missing', () => {
-    const r = backfillRows({ ...base, existingKeys: new Set(), rateOn: () => null })
+    const r = backfillRows({ ...base, existing: new Map(), rateOn: () => null })
     expect(r.rows).toHaveLength(0)
     expect(r.skipped.length).toBeGreaterThan(0)
   })
 
-  it('is idempotent via existing keys', () => {
-    const keys = new Set([backfillKey('buy', 'AAPL', '2020-01-15', 10), backfillKey('buy', 'AAPL', '2025-06-01', 10), backfillKey('buy', 'AAPL', '2020-01-15', 5)])
-    expect(backfillRows({ ...base, existingKeys: keys, rateOn: () => 20 }).rows).toHaveLength(0)
+  it('is idempotent: a second run over its own output adds nothing', () => {
+    const first = backfillRows({ ...base, existing: new Map(), rateOn: (_c, d) => rates[d] ?? null }).rows
+    const existing = existingLedgerCounts(first.map(r => ({ type: r.type, symbol: r.symbol, txn_date: r.txn_date } as never)))
+    expect(backfillRows({ ...base, existing, rateOn: () => 20 }).rows).toHaveLength(0)
+  })
+
+  it('does not duplicate a buy that Record already wrote to the ledger', () => {
+    // Record writes the ledger row and the lot together; the backfill must
+    // treat that lot as covered even though its note is not "backfilled".
+    const existing = existingLedgerCounts([{ type: 'buy', symbol: 'AAPL', txn_date: '2025-06-01' }])
+    const r = backfillRows({ ...base, existing, rateOn: (_c, d) => rates[d] ?? null })
+    expect(r.rows.map(x => x.txn_date)).toEqual(['2020-01-15', '2020-01-15'])
+  })
+
+  it('still covers a lot after a split rescaled its share count', () => {
+    // 10 shares bought, later split 4-for-1: the lot now says 40, the ledger buy still says 10.
+    const split = {
+      ...base,
+      holdings: [{ ...base.holdings[0], shares: 40 }],
+      lots: [{ holding_id: 'h1', symbol: 'AAPL', shares: 40, purchase_price: 20, purchase_date: '2020-01-15' }],
+    }
+    const existing = existingLedgerCounts([{ type: 'buy', symbol: 'AAPL', txn_date: '2020-01-15' }])
+    expect(backfillRows({ ...split, existing, rateOn: () => 20 }).rows).toHaveLength(0)
+  })
+
+  it('does not duplicate a Record-entered dividend (ledger row has no quantity)', () => {
+    const withDiv = {
+      ...base, holdings: [], lots: [],
+      dividends: [{ symbol: 'AAPL', payment_date: '2026-05-15', shares_held: 25, amount_per_share: 0.25, gross_amount: 6.25, withholding_tax: 0.94, currency: 'USD' }],
+    }
+    const existing = existingLedgerCounts([{ type: 'dividend', symbol: 'aapl', txn_date: '2026-05-15' }])
+    expect(backfillRows({ ...withDiv, existing, rateOn: () => 20 }).rows).toHaveLength(0)
+    expect(backfillRows({ ...withDiv, existing: new Map(), rateOn: () => 20 }).rows).toHaveLength(1)
+  })
+
+  it('keys ignore case and quantity', () => {
+    expect(backfillKey('buy', 'aapl', '2020-01-15')).toBe(backfillKey('buy', 'AAPL', '2020-01-15'))
   })
 })
 
@@ -244,5 +278,29 @@ describe('stock splits', () => {
     expect(lots[0].costLocal).toBeCloseTo(1000, 9)
     expect(lots[0].gainLocal).toBeCloseTo(3000, 9)
     expect(lots[0].passesTimeTest).toBe(true)
+  })
+})
+
+describe('summarise — matching method', () => {
+  // Buy 10 @ 100, buy 10 @ 200, sell 10 @ 200 (USD at 20 CZK). The holding row
+  // keeps an average cost of 150 after the sale (record_event leaves avg_price
+  // unchanged), so realised P&L must be on the same basis or the two overlap.
+  const txns = [
+    buy('2024-01-01', 10, -1000),
+    buy('2024-02-01', 10, -2000),
+    sell('2024-03-01', 10, 2000),
+  ]
+
+  it('defaults to FIFO', () => {
+    expect(summarise(txns).realizedPLCZK).toBeCloseTo(10 * (200 - 100) * 20, 6)
+  })
+
+  it("'avg' matches the holding's average cost, so realised + unrealised reconciles with cash", () => {
+    const realised = summarise(txns, undefined, 'avg').realizedPLCZK
+    expect(realised).toBeCloseTo(10 * (200 - 150) * 20, 6)
+    // Unrealised on the 10 shares left, at the holding's avg_price of 150, price still 200.
+    const unrealised = 10 * (200 - 150) * 20
+    // Cash out 3 000, cash in 2 000, 10 shares worth 2 000 still held: +1 000 USD.
+    expect(realised + unrealised).toBeCloseTo((2000 + 2000 - 3000) * 20, 6)
   })
 })

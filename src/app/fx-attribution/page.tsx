@@ -147,7 +147,7 @@ export default function FxAttributionPage() {
       <Panel title="Monthly split: asset vs currency">
         <div role="img" aria-label="Monthly asset and currency effects">
         <ResponsiveContainer width="100%" height={230}>
-          <BarChart data={monthlyChart} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
+          <BarChart data={monthlyChart} stackOffset="sign" margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
             <XAxis dataKey="month" tick={{ fontSize: 11, fill: 'var(--text3)' }} />
             <YAxis tick={{ fontSize: 11, fill: 'var(--text3)' }} width={72} tickFormatter={fmtAxisCZK} />

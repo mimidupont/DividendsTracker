@@ -44,6 +44,8 @@ const cacheByProfile: Record<string, AppData> = {}
 // In-flight requests are keyed too: a shared promise handed to a second profile
 // would have resolved with the first profile's rows.
 const inFlightByProfile: Record<string, Promise<AppData>> = {}
+// Bumped by every request; only the newest one for a profile may write the cache.
+const generationByProfile: Record<string, number> = {}
 const subscribers = new Set<(d: AppData) => void>()
 
 function notify(d: AppData) {
@@ -137,15 +139,23 @@ export function isMissingTable(error: { code?: string; message?: string } | null
 async function getOrFetch(profileId: string, force = false): Promise<AppData> {
   if (!force && isCacheValid(profileId)) return cacheByProfile[profileId]
   const existing = inFlightByProfile[profileId]
-  if (existing) return existing
+  // A forced reload follows a write. Joining a request already in flight could
+  // return rows read before that write, so it starts its own; the older one
+  // then defers to it instead of overwriting the cache with stale rows.
+  if (existing && !force) return existing
 
-  const request = fetchAll(profileId)
+  const gen = (generationByProfile[profileId] ?? 0) + 1
+  generationByProfile[profileId] = gen
+  const request: Promise<AppData> = fetchAll(profileId)
     .then(data => {
+      if (generationByProfile[profileId] !== gen) {
+        return inFlightByProfile[profileId] ?? cacheByProfile[profileId] ?? data
+      }
       cacheByProfile[profileId] = data
       notify(data)
       return data
     })
-    .finally(() => { delete inFlightByProfile[profileId] })
+    .finally(() => { if (inFlightByProfile[profileId] === request) delete inFlightByProfile[profileId] })
 
   inFlightByProfile[profileId] = request
   return request
@@ -218,6 +228,10 @@ export function useAppData(): UseAppData {
       const newPid = (e as CustomEvent<string>).detail
       if (!newPid) return
       activeProfileRef.current = newPid
+      // Drop the previous profile's rows at once: rendered under the new
+      // profile's name until the fetch returned, they could also be written
+      // back with the new profile's id.
+      setData({ ...EMPTY, profileId: newPid })
       loadForProfile(newPid, true)
     }
     window.addEventListener('divvy:profile-change', onProfileChange)

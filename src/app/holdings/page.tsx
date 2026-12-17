@@ -189,7 +189,7 @@ export default function HoldingsPage() {
   ]
 
   return (
-    <PageShell>
+    <PageShell dataStatus={false}>
       {record && <RecordModal preset={record} onClose={() => setRecord(null)} onSaved={reload} />}
       {showDrip && <DripCheckModal holdings={visible} metadata={assetMetadata} onClose={() => setShowDrip(false)} onSaved={reload} />}
       {editHolding && <EditPositionModal holding={editHolding} onClose={() => setEditHolding(null)} onSaved={reload} />}
@@ -203,7 +203,7 @@ export default function HoldingsPage() {
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             {visible.length} positions · values in CZK
             {fxTs && <span>· FX {fxTs}</span>}
-            {!fxLive && <span style={{ color: 'var(--amber)' }}>· FX fallback rates</span>}
+            {!fxLive && !fxLoading && <span style={{ color: 'var(--amber)' }}>· FX fallback rates</span>}
             <MarketStatus state={market.state} fetchedAt={market.fetchedAt} errorMsg={market.errorMsg} />
           </span>
         }

@@ -2,13 +2,12 @@
 import { useState } from 'react'
 import { supabase, type Holding, type AssetMetadata } from '@/lib/supabase'
 import { useProfile } from '@/lib/profile'
-import { fxRate, fetchHistoricalFx, normalizeCurrencyCode, fmtNum } from '@/lib/fx'
+import { fxRateStrict, fetchHistoricalFx, normalizeCurrencyCode, fmtNum, fmtCZK } from '@/lib/fx'
 import { todayISO, addDays, unixToISODate, fmtISODate } from '@/lib/date'
-import { useFx } from '@/hooks/useFx'
 import { useMarketData, exchangesFor } from '@/hooks/useMarketData'
 import { recordEvent } from '@/lib/db'
 import { whtRateFor } from '@/lib/tax'
-import { sharesAsOf } from '@/lib/dividends'
+import { sharesAsOf, dripPlan } from '@/lib/dividends'
 import { parseDecimal } from '@/lib/parse'
 import Modal from './Modal'
 import { ErrorBox, NumberInput, Notice, inputStyle } from './FormFields'
@@ -31,7 +30,6 @@ interface DripEvent {
 
 interface EditState { wht: string; price: string; currency: string }
 
-const fmtCZK2 = (n: number) => `Kč ${n.toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
 /**
  * Finds paid dividends not yet logged and reinvests them (DRIP).
@@ -53,7 +51,6 @@ export default function DripCheckModal({
   onSaved: () => void
 }) {
   const { activeProfile } = useProfile()
-  const { fx } = useFx()
   const market = useMarketData()
 
   const [loading, setLoading]   = useState(false)
@@ -165,28 +162,19 @@ export default function DripCheckModal({
     const divCcy = ed.currency
     const whtPct = parseDecimal(ed.wht)
     const reinvestPrice = parseDecimal(ed.price)
-    const priceCcy = market.hasPrice(h.symbol) ? normalizeCurrencyCode(market.getQuoteCurrency(h.symbol, h.currency)) : normalizeCurrencyCode(h.currency)
+    // The quote currency as reported (GBp stays GBp, so a pence price is folded).
+    const priceCcy = market.hasPrice(h.symbol) ? market.getQuoteCurrency(h.symbol, h.currency) : h.currency
     const rates = payFx[ev.payDate]
-    const divRate = divCcy ? (rates ? fxRate(divCcy, rates) : null) : null
-    const holdingRate = rates ? fxRate(h.currency, rates) : null
-    // Reinvest price is today's quote; convert it at today's rate.
-    const priceRate = fxRate(priceCcy, fx)
-    if (!divCcy || whtPct == null || whtPct < 0 || whtPct > 100 || reinvestPrice == null || reinvestPrice <= 0 ||
-        divRate == null || holdingRate == null || priceRate == null) {
-      return { h, ok: false as const, divRate, holdingRate }
-    }
-    const grossNative = ev.sharesAtEx * ev.amountPerShare
-    const whtNative = grossNative * whtPct / 100
-    const netCZK = (grossNative - whtNative) * divRate
-    const reinvestPriceCZK = reinvestPrice * priceRate
-    const reinvestShares = netCZK / reinvestPriceCZK
-    // Cost basis of the new shares, in the position's own currency at the
-    // pay-date rate: what the reinvested money actually was.
-    const dripPriceHoldingCcy = netCZK / holdingRate / reinvestShares
-    return {
-      h, ok: true as const, divCcy, grossNative, whtNative, netCZK, reinvestPrice, priceCcy,
-      reinvestPriceCZK, reinvestShares, dripPriceHoldingCcy, divRate, holdingRate,
-    }
+    const divRate = divCcy && rates ? fxRateStrict(divCcy, rates) : null
+    const holdingRate = rates ? fxRateStrict(h.currency, rates) : null
+    const plan = divCcy && rates && whtPct != null && reinvestPrice != null
+      ? dripPlan({
+          sharesAtEx: ev.sharesAtEx, amountPerShare: ev.amountPerShare, divCurrency: divCcy, whtPct,
+          reinvestPrice, priceCurrency: priceCcy, holdingCurrency: h.currency, payDateRates: rates,
+        })
+      : null
+    if (!plan || reinvestPrice == null) return { h, ok: false as const, divRate, holdingRate }
+    return { h, ok: true as const, divCcy, reinvestPrice, priceCcy, ...plan }
   }
 
   const applyDrip = async (ev: DripEvent) => {
@@ -309,11 +297,11 @@ export default function DripCheckModal({
 
                       <div style={{ borderTop: '1px solid var(--border)', paddingTop: 4, fontWeight: 600 }}>Net reinvested</div>
                       <div style={{ ...cell, borderTop: '1px solid var(--border)', paddingTop: 4, fontWeight: 600, color: 'var(--green)' }}>
-                        {c?.ok ? fmtCZK2(c.netCZK) : '—'}
+                        {c?.ok ? fmtCZK(c.netCZK, 2) : '—'}
                         {c?.ok && c.divCcy !== 'CZK' && <span style={{ color: 'var(--text3)', fontWeight: 400, marginLeft: 6 }}>@ {fmtNum(c.divRate!, 4)} on pay date</span>}
                       </div>
 
-                      <label htmlFor={`px-${key(ev)}`}>Reinvest price <span style={{ color: 'var(--text3)' }}>(today&apos;s quote — use your fill)</span></label>
+                      <label htmlFor={`px-${key(ev)}`}>Reinvest price <span style={{ color: 'var(--text3)' }}>(today&apos;s quote — use your fill; converted at the pay-date rate)</span></label>
                       <div><NumberInput id={`px-${key(ev)}`} value={ed?.price ?? ''} onChange={v => setEdit(ev, { price: v })} suffix={c?.ok ? c.priceCcy : undefined} /></div>
 
                       <div style={{ fontWeight: 600 }}>New shares</div>

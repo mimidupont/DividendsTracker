@@ -69,5 +69,8 @@ export function isValuedAtCost(p: Position): boolean {
 export function snapshotBlockers(positions: Position[]): string[] {
   // A manual price is the user's statement of value and does not flip back
   // and forth with a provider's availability, so it does not block.
-  return Array.from(new Set(positions.filter(isValuedAtCost).map(p => p.label)))
+  // A fully sold position (kept at zero so its lots stay attached) is worth
+  // nothing whatever its price: one delisted ticker sold years ago used to
+  // block every cron snapshot from then on.
+  return Array.from(new Set(positions.filter(p => p.quantity > 0 && isValuedAtCost(p)).map(p => p.label)))
 }

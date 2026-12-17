@@ -80,6 +80,11 @@ export function attentionItems(input: {
     if (b.quantity > 0 && d >= 0 && d <= 90) {
       out.push({ id: `bond-${b.id}`, level: 'info', text: `Bond ${b.name} matures ${fmtISODate(b.maturity_date)} (${d} days)`, href: '/bonds' })
     }
+    // Still held after maturity: it keeps counting at par in net worth, and
+    // once the principal lands in a bank account it is counted twice.
+    if (b.quantity > 0 && d < 0) {
+      out.push({ id: `bond-matured-${b.id}`, level: 'warn', text: `Bond ${b.name} matured ${fmtISODate(b.maturity_date)} — record the redemption (sell at 100 %) so it is not counted twice`, href: '/bonds' })
+    }
     if (b.quantity > 0 && b.clean_price_pct != null && b.price_date && daysBetween(b.price_date, today) > 45 && !b.redeemable_early) {
       out.push({ id: `bondpx-${b.id}`, level: 'info', text: `Bond ${b.name} price is ${daysBetween(b.price_date, today)} days old`, href: '/bonds' })
     }

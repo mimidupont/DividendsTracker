@@ -22,7 +22,7 @@ const UA =
 /** Yahoo symbol for each benchmark we support. */
 const BENCHMARK_YAHOO: Record<string, { symbol: string; currency: string }> = {
   SPY:  { symbol: 'SPY',      currency: 'USD' },
-  IWDA: { symbol: 'IWDA.AS',  currency: 'USD' },
+  IWDA: { symbol: 'IWDA.AS',  currency: 'EUR' },  // Euronext Amsterdam line, EUR
   URTH: { symbol: 'URTH',     currency: 'USD' },
 }
 
