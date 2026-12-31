@@ -14,7 +14,8 @@ export async function POST(req: NextRequest) {
     : []
   if (isins.length === 0) return NextResponse.json({ error: 'isins array required' }, { status: 400 })
   if (isins.length > MAX_ISINS) return NextResponse.json({ error: `at most ${MAX_ISINS} ISINs` }, { status: 400 })
-  if (!isins.every(isIsin)) return NextResponse.json({ error: 'invalid ISIN in list' }, { status: 400 })
+  // One mistyped ISIN is that bond's problem, not everyone's.
   const quotes = await fetchBondQuotes(isins, todayInZone())
+  for (const isin of isins) if (!isIsin(isin)) quotes[isin] = { isin, error: 'invalid ISIN' }
   return NextResponse.json({ quotes, fetchedAt: new Date().toISOString() })
 }

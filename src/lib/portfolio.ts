@@ -12,7 +12,7 @@ import type {
 } from './supabase'
 import { toCZK, normalizeCurrencyCode, normalizeMoney, hasFxRate, fxRate } from './fx'
 import { computeProjectedTotal, findProjection } from './projections'
-import { valueBond, annualCouponLocal, bondLiquidity, yieldToMaturity, bondRisk } from './bonds'
+import { valueBond, couponsNext12Months, daysBetween, bondLiquidity, yieldToMaturity, bondRisk } from './bonds'
 import { todayISO } from './date'
 
 /**
@@ -308,6 +308,11 @@ export function cashTier(a: BankAccount, today: string = todayISO()): LiquidityT
   return daysOut > 365 ? 'year' : daysOut > 31 ? 'month' : 'week'
 }
 
+/** Part of the next 12 months a term deposit still earns interest for. */
+const termShare = (a: BankAccount, today: string): number =>
+  a.account_type === 'fixed_deposit' && a.maturity_date
+    ? Math.min(1, Math.max(0, daysBetween(today, a.maturity_date) / 365)) : 1
+
 const ownershipShare = (p: RealEstate) =>
   (isFinite(p.ownership_pct) ? Math.min(Math.max(p.ownership_pct, 0), 100) : 100) / 100
 
@@ -378,7 +383,7 @@ export function buildPositions(
       sector: null,
       region: null,
       liquidityTier: cashTier(a, today),
-      annualIncomeCZK: toCZK(a.balance * a.interest_rate, a.currency, fx),
+      annualIncomeCZK: toCZK(a.balance * a.interest_rate * termShare(a, today), a.currency, fx),
       isLiability: false,
       isLivePrice: true,
     })
@@ -406,7 +411,7 @@ export function buildPositions(
       sector: null,
       region: b.currency.toUpperCase() === 'CZK' ? 'CZ' : null,
       liquidityTier: coerceTier(b.liquidity_tier, bondLiquidity(b, today)),
-      annualIncomeCZK: toCZK(annualCouponLocal(b, today), b.currency, fx),
+      annualIncomeCZK: toCZK(couponsNext12Months(b, today), b.currency, fx),
       isLiability: false,
       // Par is a real price only at maturity. A bond with no price and no
       // purchase price is valued at par as a guess, and must say so.

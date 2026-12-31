@@ -50,8 +50,10 @@ export function useRateOn(currency: string, date: string): RateOn {
       })
     }
     if (cache.has(key)) { apply(cache.get(key)!); return }
-    setState(s => ({ ...s, loading: true }))
-    fetchHistoricalFx(date).then(h => { cache.set(key, h); apply(h) })
+    // Drop the old rate: it belongs to another date or currency and would be
+    // frozen onto the row if the user saved now.
+    setState({ rate: null, source: 'looking up…', loading: true })
+    fetchHistoricalFx(date).then(h => { if (h) cache.set(key, h); apply(h) })
     return () => { cancelled = true }
   }, [ccy, date, fx, fxLive, fxLoading])
 

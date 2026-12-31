@@ -19,6 +19,7 @@ import { fmtISODate, todayISO, daysBetween } from '@/lib/date'
 import {
   valueBond, yieldToMaturity, bondRisk, futureCashFlows, annualCouponLocal, accruedInterest,
 } from '@/lib/bonds'
+import { isIsin } from '@/lib/bondquotes'
 import { costToCZK } from '@/lib/portfolio'
 import { updateScoped, recordEvent, isMissingFunction } from '@/lib/db'
 import { parseDecimal, parsePercent } from '@/lib/parse'
@@ -308,6 +309,7 @@ function BondModal({ bond, onClose, onSaved }: { bond: BondHolding | null; onClo
     const coupon = form.coupon_rate.trim() ? parsePercent(form.coupon_rate) : 0
     const price = form.clean_price_pct.trim() ? parseDecimal(form.clean_price_pct) : null
     if (!form.isin.trim() || !form.name.trim()) { setError('ISIN and name are required.'); return }
+    if (!b && !isIsin(form.isin.trim().toUpperCase())) { setError('That is not a valid ISIN (two letters, nine characters, one digit).'); return }
     if (face == null || face <= 0) { setError('Face value must be positive.'); return }
     if (coupon == null || coupon < 0 || coupon > 1) { setError('Coupon must be a percentage.'); return }
     if (!form.maturity_date) { setError('Maturity date is required.'); return }

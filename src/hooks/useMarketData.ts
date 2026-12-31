@@ -35,7 +35,7 @@ export function registerExchanges(rows: { symbol: string; exchange: string | nul
   // A changed exchange means a different listing: drop the cached quote (it
   // may be the wrong currency, or a failed lookup) and fetch the right one,
   // since pages only refetch when their symbol list changes.
-  const changed = Object.keys({ ...prev, ...next }).filter(s => prev[s] !== next[s] && cache && s in cache.quotes)
+  const changed = rows.map(r => r.symbol).filter(s => prev[s] !== next[s] && cache && s in cache.quotes)
   if (changed.length > 0 && cache) {
     const quotes = { ...cache.quotes }
     for (const s of changed) delete quotes[s]
@@ -61,14 +61,18 @@ function isCacheValid(symbols: string[]): boolean {
   return symbols.every(s => s in cache!.quotes)
 }
 
-async function fetchMarketData(symbols: string[]): Promise<void> {
+/** Resolves to the symbols the provider returned no price for. */
+async function fetchMarketData(symbols: string[]): Promise<string[]> {
   // Deduplicate with an in-flight request, but only when it already covers
   // every symbol we need — otherwise a page asking for extra tickers would
   // silently get the other page's narrower result.
   if (inFlight && inFlightSymbols && symbols.every(s => inFlightSymbols!.has(s))) {
-    await inFlight
-    return
+    const d = await inFlight
+    return symbols.filter(s => !((d.quotes[s]?.price ?? 0) > 0))
   }
+  // Read now: by the time the request goes out the registry may belong to
+  // another profile's holdings.
+  const exchanges = exchangesFor(symbols)
   // Serialise behind any request already running so the two responses cannot
   // interleave and clobber each other's cache write.
   const previous = inFlight?.catch(() => undefined) ?? Promise.resolve()
@@ -83,7 +87,7 @@ async function fetchMarketData(symbols: string[]): Promise<void> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         symbols,
-        exchanges: exchangesFor(symbols),
+        exchanges,
       }),
     }).then(async res => {
       if (!res.ok) {
@@ -100,13 +104,18 @@ async function fetchMarketData(symbols: string[]): Promise<void> {
     const data = await mine
     // Merge into existing cache rather than replacing — preserves previously
     // fetched symbols that aren't in this batch
+    // A failed lookup comes back as price 0; it must not replace a good quote.
+    const known = cache?.quotes ?? {}
+    const fresh = Object.fromEntries(Object.entries(data.quotes)
+      .filter(([s, q]) => q.price > 0 || !((known[s]?.price ?? 0) > 0)))
     cache = {
-      quotes: { ...(cache?.quotes ?? {}), ...data.quotes },
+      quotes: { ...known, ...fresh },
       fetchedAt: data.fetchedAt,
       cachedAt: Date.now(),
       symbols: Array.from(new Set([...(cache?.symbols ?? []), ...symbols])),
     }
     notify()
+    return symbols.filter(s => !((data.quotes[s]?.price ?? 0) > 0))
   } finally {
     if (inFlight === mine) {
       inFlight = null
@@ -195,12 +204,15 @@ export function useMarketData(): UseMarketData {
       // a module-level chain. Dropping a second call with a *different* symbol
       // list meant those tickers went unfetched until the TTL expired, while
       // the caller's await resolved as though it had succeeded.
-      await fetchMarketData(symbols)
+      const failed = await fetchMarketData(symbols)
       if (cache) {
         setQuotes({ ...cache.quotes })
         setFetchedAt(cache.fetchedAt)
       }
-      setState('done')
+      if (failed.length > 0) {
+        setErrorMsg(`No new price for ${failed.join(', ')}`)
+        setState('error')
+      } else setState('done')
     } catch (err) {
       setErrorMsg(String(err))
       setState('error')

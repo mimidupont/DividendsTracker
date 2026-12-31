@@ -1,5 +1,5 @@
 import type { Transaction } from './supabase'
-import { realizedPL, czkOf } from './transactions'
+import { realizedPL, czkOf, symKey } from './transactions'
 
 /**
  * tax.ts — withholding and Czech tax rates used to turn gross income into net.
@@ -94,19 +94,24 @@ export interface CzechTaxView {
  */
 export function czechTaxView(txns: Transaction[], year: number): CzechTaxView[] {
   const classOf = new Map<string, Transaction['asset_class']>()
-  for (const t of txns) if (t.symbol) classOf.set(t.symbol, t.asset_class)
+  for (const t of txns) if (t.symbol) classOf.set(symKey(t.symbol), t.asset_class)
   const lots = realizedPL(txns).filter(l => Number(l.sellDate.slice(0, 4)) === year)
+  const proceedsOf = (classes: string[]) => txns
+    .filter(t => t.type === 'sell' && classes.includes(t.asset_class) && Number(t.txn_date.slice(0, 4)) === year)
+    .reduce((s, t) => s + Math.abs(czkOf(t)), 0)
+  // One limit for all securities together (shares and bonds); crypto has its own.
+  const securities = proceedsOf(['stock', 'bond'])
   const out: CzechTaxView[] = []
   for (const cls of ['stock', 'crypto', 'bond'] as const) {
     const sells = txns.filter(t => t.type === 'sell' && t.asset_class === cls && Number(t.txn_date.slice(0, 4)) === year)
-    const clsLots = lots.filter(l => (classOf.get(l.symbol) ?? 'stock') === cls)
+    const clsLots = lots.filter(l => (classOf.get(symKey(l.symbol)) ?? 'stock') === cls)
     if (sells.length === 0 && clsLots.length === 0) continue
     const proceedsCZK = sells.reduce((s, t) => s + Math.abs(czkOf(t)), 0)
     const tested = clsLots.filter(l => l.passesTimeTest)
     out.push({
       assetClass: cls,
       proceedsCZK,
-      underProceedsLimit: proceedsCZK <= CZ_PROCEEDS_EXEMPTION_CZK,
+      underProceedsLimit: (cls === 'crypto' ? proceedsCZK : securities) <= CZ_PROCEEDS_EXEMPTION_CZK,
       timeTestedGainCZK: tested.reduce((s, l) => s + l.gainCZK, 0),
       timeTestedProceedsCZK: tested.reduce((s, l) => s + l.proceedsCZK, 0),
       otherGainCZK: clsLots.filter(l => !l.passesTimeTest).reduce((s, l) => s + l.gainCZK, 0),

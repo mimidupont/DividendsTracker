@@ -19,6 +19,8 @@ const CACHE_TTL = 5 * 60 * 1000
 
 export interface AppData {
   holdings: Holding[]
+  /** Fully sold positions, kept for their lots and average cost (ledger backfill). */
+  soldHoldings: Holding[]
   projections: DividendProjection[]
   dividendsReceived: DividendReceived[]
   bankAccounts: BankAccount[]
@@ -58,6 +60,20 @@ function isCacheValid(profileId: string | null): boolean {
   return !!c && !c.error && Date.now() - c.cachedAt < CACHE_TTL
 }
 
+const PAGE = 1000
+type Rows = { data: any[] | null; error: { code?: string; message: string } | null }
+/** Every row of a table: PostgREST returns at most 1 000 per request and says nothing about the rest. */
+export async function allRows(table: string, profileId: string, orderBy: string, ascending: boolean): Promise<Rows> {
+  const data: NonNullable<Rows['data']> = []
+  for (let from = 0; ; from += PAGE) {
+    const res = await supabase.from(table).select('*').eq('profile_id', profileId)
+      .order(orderBy, { ascending }).order('id').range(from, from + PAGE - 1)
+    if (res.error) return { data: null, error: res.error }
+    data.push(...(res.data ?? []))
+    if (!res.data || res.data.length < PAGE) return { data, error: null }
+  }
+}
+
 async function fetchAll(profileId: string): Promise<AppData> {
   if (supabaseConfigError) {
     return { ...EMPTY, cachedAt: Date.now(), profileId, error: supabaseConfigError }
@@ -66,20 +82,20 @@ async function fetchAll(profileId: string): Promise<AppData> {
   const [h, p, div, b, c, r, txn, meta, bonds, interest, lots] = await Promise.all([
     // Fully sold positions are kept at zero shares (their lots and history stay
     // attached) but are not holdings any more.
-    supabase.from('holdings').select('*').eq('profile_id', profileId).gt('shares', 0).order('symbol'),
+    supabase.from('holdings').select('*').eq('profile_id', profileId).order('symbol'),
     // Every year is fetched — the projections page shows a multi-year table and
     // income estimates need whichever year is currently relevant, not a single
     // hardcoded one.
     supabase.from('dividend_projections').select('*').eq('profile_id', profileId).order('year').order('projected_total', { ascending: false }),
-    supabase.from('dividends_received').select('*').eq('profile_id', profileId).order('payment_date', { ascending: false }),
+    allRows('dividends_received', profileId, 'payment_date', false),
     supabase.from('bank_accounts').select('*').eq('profile_id', profileId).eq('is_active', true).order('balance', { ascending: false }),
     supabase.from('crypto_holdings').select('*').eq('profile_id', profileId).gt('amount', 0).order('avg_cost_usd', { ascending: false }),
     supabase.from('real_estate').select('*').eq('profile_id', profileId).order('current_value', { ascending: false }),
-    supabase.from('transactions').select('*').eq('profile_id', profileId).order('txn_date', { ascending: false }),
+    allRows('transactions', profileId, 'txn_date', false),
     supabase.from('asset_metadata').select('*').eq('profile_id', profileId),
     supabase.from('bond_holdings').select('*').eq('profile_id', profileId).eq('is_active', true).order('maturity_date'),
-    supabase.from('bank_interest_received').select('*').eq('profile_id', profileId).order('payment_date', { ascending: false }),
-    supabase.from('holding_lots').select('*').eq('profile_id', profileId).order('purchase_date'),
+    allRows('bank_interest_received', profileId, 'payment_date', false),
+    allRows('holding_lots', profileId, 'purchase_date', true),
   ])
 
   // A failed query used to be indistinguishable from "you own nothing", which
@@ -104,7 +120,8 @@ async function fetchAll(profileId: string): Promise<AppData> {
     .map(([name, res]) => `${name}: ${res.error!.message}`)
 
   return {
-    holdings:          h.data   ?? [],
+    holdings:          (h.data ?? []).filter(x => x.shares > 0),
+    soldHoldings:      (h.data ?? []).filter(x => !(x.shares > 0)),
     projections:       p.data   ?? [],
     dividendsReceived: div.data ?? [],
     bankAccounts:      b.data   ?? [],
@@ -169,7 +186,7 @@ interface UseAppData extends AppData {
 }
 
 const EMPTY: AppData = {
-  holdings: [], projections: [], dividendsReceived: [],
+  holdings: [], soldHoldings: [], projections: [], dividendsReceived: [],
   bankAccounts: [], cryptoHoldings: [], realEstate: [],
   transactions: [], assetMetadata: [],
   bondHoldings: [], bankInterest: [], holdingLots: [],
@@ -184,17 +201,22 @@ export function useAppData(): UseAppData {
   // Quotes are requested by ticker from many pages; tell the market hook which
   // exchange each ticker trades on so it prices the right listing. Runs for
   // cached and fresh data alike, and before the page's own quote effects.
-  useEffect(() => { registerExchanges(data.holdings) }, [data.holdings])
+  // Not before rows have loaded: a mounting instance starts empty, and
+  // registering that wiped every ticker's exchange for the whole app.
+  useEffect(() => { if (data.cachedAt > 0) registerExchanges(data.holdings) }, [data.holdings, data.cachedAt])
   const [loading, setLoading] = useState(true)
   const activeProfileRef      = useRef<string | null>(null)
+  const shownRef              = useRef<string | null>(null)
 
   const loadForProfile = useCallback(async (pid: string, force = false) => {
-    setLoading(true)
+    // Only while there is nothing to show. Pages swap in a loading screen for
+    // `loading`, which on a reload destroyed any open form.
+    if (!cacheByProfile[pid] || shownRef.current !== pid) setLoading(true)
     try {
       const d = await getOrFetch(pid, force)
       // A slow response for a profile the user has since switched away from
       // must not overwrite the current one.
-      if (activeProfileRef.current === pid) setData({ ...d })
+      if (activeProfileRef.current === pid) { shownRef.current = pid; setData({ ...d }) }
     } finally {
       if (activeProfileRef.current === pid) setLoading(false)
     }
@@ -216,6 +238,7 @@ export function useAppData(): UseAppData {
       if (!isCacheValid(pid)) {
         loadForProfile(pid)
       } else {
+        shownRef.current = pid
         setData({ ...cacheByProfile[pid] })
         setLoading(false)
       }
@@ -231,6 +254,7 @@ export function useAppData(): UseAppData {
       // Drop the previous profile's rows at once: rendered under the new
       // profile's name until the fetch returned, they could also be written
       // back with the new profile's id.
+      shownRef.current = null
       setData({ ...EMPTY, profileId: newPid })
       loadForProfile(newPid, true)
     }

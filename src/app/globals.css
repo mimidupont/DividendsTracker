@@ -140,7 +140,10 @@ tbody tr:hover td { background: var(--bg3); }
 
 @media (max-width: 1023px) {
   :root { --sidebar-w: 64px; }
-  .sidebar .nav-label, .sidebar .nav-section, .sidebar .brand-sub, .sidebar .profile-footer { display: none; }
+  .sidebar .nav-label, .sidebar .nav-section, .sidebar .brand-sub { display: none; }
+  .sidebar .profile-footer { padding: 12px 8px !important; }
+  .sidebar .profile-text { display: none; }
+  .sidebar .profile-menu { right: auto !important; width: 200px; }
   .sidebar .nav-link { justify-content: center; }
   .app-main { padding: 24px 24px; }
 }
@@ -149,7 +152,7 @@ tbody tr:hover td { background: var(--bg3); }
   :root { --sidebar-w: 0px; }
   .sidebar { transform: translateX(-100%); transition: transform 0.2s ease; width: 240px !important; }
   .sidebar.open { transform: translateX(0); }
-  .sidebar.open .nav-label, .sidebar.open .nav-section, .sidebar.open .brand-sub, .sidebar.open .profile-footer { display: revert; }
+  .sidebar.open .nav-label, .sidebar.open .nav-section, .sidebar.open .brand-sub, .sidebar.open .profile-text { display: revert; }
   .sidebar.open .nav-link { justify-content: flex-start; }
   .sidebar-backdrop.open { display: block; position: fixed; inset: 0; background: rgba(0,0,0,0.25); z-index: 9; }
   .mobile-bar {

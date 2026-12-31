@@ -204,6 +204,8 @@ export type TransactionType =
 export type TxnAssetClass = 'stock' | 'cash' | 'crypto' | 'realestate' | 'bond' | 'none'
 
 export interface Transaction {
+  /** Net money in (+) or out (−) of your wealth, CZK (migration 017). Null on older rows. */
+  flow_czk?: number | null
   id: string
   profile_id: string
   txn_date: string

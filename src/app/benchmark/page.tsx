@@ -158,8 +158,8 @@ export default function BenchmarkPage() {
 
   const myTwr = twr(clippedMine, flows)
   const benchTwr = from && to ? benchmarkReturn(prices, fxByDate, from, to) : null
-  const myDd = maxDrawdown(clippedMine)
-  const benchDd = maxDrawdown(clippedBench)
+  const myDd = maxDrawdown(indexedMine)
+  const benchDd = maxDrawdown(indexedBench)
   const diff = trackingDifference(indexedMine, indexedBench)
 
   // XIRR over the *same* window as every neighbouring metric. Reporting an
@@ -182,8 +182,11 @@ export default function BenchmarkPage() {
     ])
   }, [flows, clippedMine])
 
-  const shadowToday = benchSeries.length > 0 ? benchSeries[benchSeries.length - 1].valueCZK : null
-  const mineToday = mySeries.length > 0 ? mySeries[mySeries.length - 1].value : null
+  // Both at the last date they share: prices only move on "Sync", so the
+  // latest snapshot could hold deposits the index side had not seen.
+  const lastBy = <T extends { date: string }>(xs: T[]): T | null => (to ? xs.filter(x => x.date <= to).pop() : undefined) ?? null
+  const shadowToday = lastBy(benchSeries)?.valueCZK ?? null
+  const mineToday = lastBy(mySeries)?.value ?? null
 
   if (loading) return <LoadingShell label="Loading benchmark…" />
 
@@ -391,7 +394,7 @@ export default function BenchmarkPage() {
             <div style={{ display: 'flex', gap: 32, flexWrap: 'wrap' }}>
               <div>
                 <div style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--text3)', marginBottom: 6 }}>
-                  Your portfolio today
+                  {`Your portfolio${to ? ` on ${fmtISODate(to)}` : ''}`}
                 </div>
                 <div style={{ fontFamily: "'Instrument Serif', serif", fontSize: 24, color: 'var(--green)' }}>
                   {orDash(mineToday, fmtCZK)}

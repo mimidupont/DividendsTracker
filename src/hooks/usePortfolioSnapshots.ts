@@ -76,6 +76,8 @@ export function usePortfolioSnapshots() {
   // renders can't fire the same upsert several times over.
   const savedRef = useRef<Set<string>>(new Set())
   const savingRef = useRef(false)
+  const queuedRef = useRef<{ payload: SnapshotPayload; profileId: string } | null>(null)
+  const saveRef = useRef<((p: SnapshotPayload, id?: string | null) => Promise<void>) | null>(null)
 
   const load = useCallback(async () => {
     const profileId = getStoredProfileId()
@@ -138,8 +140,11 @@ export function usePortfolioSnapshots() {
     if (!Number.isFinite(payload.total_value_czk)) return
 
     const date = todayISO()
-    const key = `${profileId}::${date}`
-    if (savedRef.current.has(key) || savingRef.current) return
+    // Keyed on the value too: a deposit recorded after today's first save has
+    // to reach today's row. Only the newest total waits behind a running save.
+    const key = `${profileId}::${date}::${Math.round(payload.total_value_czk)}`
+    if (savedRef.current.has(key)) return
+    if (savingRef.current) { queuedRef.current = { payload, profileId }; return }
     savingRef.current = true
 
     try {
@@ -149,6 +154,7 @@ export function usePortfolioSnapshots() {
         body: JSON.stringify({ profileId, snapshotDate: date, ...payload }),
       })
       if (res.ok) {
+        savedRef.current.clear() // an earlier total must be savable again
         savedRef.current.add(key)
         await load()
       }
@@ -156,8 +162,13 @@ export function usePortfolioSnapshots() {
       // Silently fail — snapshots are best-effort
     } finally {
       savingRef.current = false
+      const next = queuedRef.current
+      queuedRef.current = null
+      if (next) void saveRef.current?.(next.payload, next.profileId)
     }
   }, [load])
+
+  saveRef.current = saveSnapshot
 
   // ── Derived P&L summaries ──────────────────────────────────────────────────
 

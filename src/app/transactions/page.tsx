@@ -13,7 +13,7 @@ import type { Transaction, TransactionType } from '@/lib/supabase'
 import { fmtCZK, fmtSignedCZK, fmtNum, fetchHistoricalFx, fxRateStrict, normalizeCurrencyCode } from '@/lib/fx'
 import { fmtISODate, todayISO, yearOf } from '@/lib/date'
 import { summarise, runningBalance, realizedPL, czkOf, backfillRows, existingLedgerCounts } from '@/lib/transactions'
-import { deleteScoped, insertScoped } from '@/lib/db'
+import { deleteScoped, insertScoped, undoIncome } from '@/lib/db'
 import { czechTaxView, CZ_PROCEEDS_EXEMPTION_CZK, CZ_TIME_TEST_CAP_CZK } from '@/lib/tax'
 import { tdR, tdL, th, btnStyle, actionBtn, signColor } from '@/lib/ui'
 
@@ -29,11 +29,12 @@ const TYPE_COLORS: Record<TransactionType, string> = {
 const ALL_TYPES = Object.keys(TYPE_COLORS) as TransactionType[]
 
 export default function TransactionsPage() {
-  const { transactions: allTxns, holdings, holdingLots, dividendsReceived, loading, reload, missingTables } = useAppData()
+  const { transactions: allTxns, holdings: held, soldHoldings, holdingLots, dividendsReceived, loading, reload, missingTables } = useAppData()
   const { activeProfile } = useProfile()
   const { schedule, pendingIds, toast } = useUndoableDelete()
   const transactions = useMemo(() => allTxns.filter(t => !pendingIds.has(t.id)), [allTxns, pendingIds])
 
+  const holdings = useMemo(() => [...held, ...soldHoldings], [held, soldHoldings])
   const [editing, setEditing] = useState<Transaction | null>(null)
   const [showAdd, setShowAdd] = useState(false)
   const [recording, setRecording] = useState(false)
@@ -68,7 +69,9 @@ export default function TransactionsPage() {
   // that is what editing the position/account is for.
   const remove = (t: Transaction) =>
     schedule(t.id, `${t.type} ${t.symbol ?? ''} ${fmtISODate(t.txn_date)}`,
-      () => deleteScoped('transactions', t.id, activeProfile?.id), reload)
+      () => t.type === 'dividend' || (t.type === 'interest' && t.asset_class === 'cash')
+        ? undoIncome(activeProfile?.id, t.id)
+        : deleteScoped('transactions', t.id, activeProfile?.id), reload)
 
   /**
    * Backfill from existing holdings, purchase lots and logged dividends so the
@@ -94,7 +97,7 @@ export default function TransactionsPage() {
       // backfills — so rows written by Record and DRIP are not added twice.
       const existing = existingLedgerCounts(allTxns)
       const { rows, skipped } = backfillRows({
-        holdings, lots: holdingLots, dividends: dividendsReceived, existing, today,
+        holdings, lots: holdingLots, dividends: dividendsReceived, existing, today, ledger: allTxns,
         rateOn: (ccy, date) => normalizeCurrencyCode(ccy) === 'CZK' ? 1 : tables[date] ? fxRateStrict(ccy, tables[date]!) : null,
       })
       if (rows.length === 0 && skipped.length === 0) { setNotice('Nothing new to backfill — the ledger already covers these.'); return }
@@ -322,6 +325,7 @@ export default function TransactionsPage() {
                     <tr key={i}>
                       <td style={tdL}>
                         {l.symbol}
+                        {l.dateUnconfirmed && <Badge variant="amber">date unconfirmed</Badge>}
                         {l.basisIncomplete && (
                           <span
                             style={{ marginLeft: 5 }}

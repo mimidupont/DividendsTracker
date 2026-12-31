@@ -60,6 +60,14 @@ export async function insertScoped(
   return { error: error?.message ?? null }
 }
 
+/** Take back a logged dividend or interest payment: ledger, income log and balance together (migration 017). */
+export async function undoIncome(profileId: string | null | undefined, transactionId: string): Promise<DbResult> {
+  if (!profileId) return { error: 'No active profile selected.' }
+  const { error } = await supabase.rpc('undo_income', { p_profile_id: profileId, p_transaction_id: transactionId })
+  if (isMissingFunction(error)) return { error: 'Run supabase/migrations/017 first (see README).' }
+  return { error: error?.message ?? null }
+}
+
 /** PostgREST's code for "no such function", i.e. a migration that has not been run. */
 export function isMissingFunction(error: { code?: string; message?: string } | null | undefined): boolean {
   if (!error) return false
@@ -82,6 +90,8 @@ export interface RecordEvent {
   tax?: number
   notes?: string | null
   cash_account_id?: string | null
+  /** No tracked account, but the user will adjust a balance by hand: nothing crossed the boundary (migration 017). */
+  balance_by_hand?: boolean
   symbol?: string
   name?: string
   exchange?: string | null
