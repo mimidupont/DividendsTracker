@@ -40,7 +40,7 @@ export default function ProfileSwitcher() {
         }}>
           {activeProfile.initials}
         </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="profile-text" style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 11, color: 'var(--text)', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {activeProfile.display_name}
           </div>
@@ -48,14 +48,14 @@ export default function ProfileSwitcher() {
             {activeProfile.base_currency} base
           </div>
         </div>
-        <span style={{ fontSize: 10, color: 'var(--text4)', flexShrink: 0 }}>
+        <span className="profile-text" style={{ fontSize: 10, color: 'var(--text4)', flexShrink: 0 }}>
           {open ? '▲' : '▼'}
         </span>
       </button>
 
       {/* Dropdown */}
       {open && (
-        <div style={{
+        <div className="profile-menu" style={{
           position: 'absolute',
           bottom: '100%',
           left: 0,

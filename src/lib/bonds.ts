@@ -88,7 +88,14 @@ export function futureCashFlows(bond: BondTerms, from: string): { date: string; 
   if (bond.maturity_date <= from) return out
   const coupon = bond.coupon_freq > 0 ? (bond.face_value * bond.coupon_rate) / bond.coupon_freq : 0
   for (const d of couponSchedule(bond)) {
-    if (d > from && coupon > 0) out.push({ date: d, amount: coupon, isPrincipal: false })
+    if (d <= from || coupon <= 0) continue
+    // A bond issued part-way through a period pays only that part first.
+    const regularStart = addMonths(d, -12 / bond.coupon_freq, parse(bond.maturity_date)?.getUTCDate())
+    const short = bond.issue_date != null && bond.issue_date > regularStart
+    const amount = short
+      ? bond.face_value * bond.coupon_rate * yearFraction(bond.issue_date!, d, bond.day_count, { start: regularStart, end: d }, bond.coupon_freq)
+      : coupon
+    out.push({ date: d, amount, isPrincipal: false })
   }
   out.push({ date: bond.maturity_date, amount: bond.face_value, isPrincipal: true })
   return out
@@ -191,6 +198,12 @@ export function valueBond(bond: BondHolding, settle: string): BondValuation {
     costLocal: principal * paidPct / 100 + positiveOrZero(bond.purchase_accrued),
   }
 }
+
+/** Coupons actually due in the next 12 months for the whole position — a bond maturing in a month pays one, not a year's worth. */
+export const couponsNext12Months = (bond: BondHolding, today: string): number =>
+  futureCashFlows(bond, today)
+    .filter(cf => !cf.isPrincipal && cf.date <= addMonths(today, 12))
+    .reduce((s, cf) => s + cf.amount, 0) * bond.quantity
 
 /** Annual coupon income for the whole position, bond currency, gross. */
 export const annualCouponLocal = (bond: Pick<BondHolding, 'face_value' | 'quantity' | 'coupon_rate' | 'coupon_freq' | 'maturity_date'>, today: string): number =>

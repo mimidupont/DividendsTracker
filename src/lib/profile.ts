@@ -17,6 +17,7 @@ export interface Profile {
   base_currency: string
 }
 
+let tabProfileId: string | null = null
 const STORAGE_KEY = 'divvy_profile_id'
 
 // ── In-memory cache ───────────────────────────────────────────────────────────
@@ -43,11 +44,15 @@ export async function loadProfiles(): Promise<Profile[]> {
 // ── localStorage helpers ──────────────────────────────────────────────────────
 export function getStoredProfileId(): string | null {
   if (typeof window === 'undefined') return null
-  return localStorage.getItem(STORAGE_KEY)
+  // Fixed per tab after the first read: another tab switching profile must not
+  // change what this one loads while it still writes as the old profile.
+  if (tabProfileId == null) tabProfileId = localStorage.getItem(STORAGE_KEY)
+  return tabProfileId
 }
 
 export function setStoredProfileId(id: string) {
   if (typeof window === 'undefined') return
+  tabProfileId = id
   localStorage.setItem(STORAGE_KEY, id)
 }
 

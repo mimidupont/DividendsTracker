@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useId, useRef } from 'react'
+import { createPortal } from 'react-dom'
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -53,7 +54,8 @@ export default function Modal({
     }
   }, [])
 
-  return (
+  // In <body>: inside <main> (its own stacking context) the sidebar stayed on top.
+  return createPortal(
     <div
       style={{
         position: 'fixed', inset: 0,
@@ -110,6 +112,7 @@ export default function Modal({
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

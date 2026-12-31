@@ -54,6 +54,19 @@ function priceOn(prices: BenchmarkPrice[], date: string): number | null {
 }
 
 /**
+ * Prices from a start date, oldest first, beginning with the last close at or
+ * before it, restated on that date. A window starting on a holiday (every YTD)
+ * used to start at the *next* close and lose the move in between.
+ */
+function pricesFrom(prices: BenchmarkPrice[], from?: string): BenchmarkPrice[] {
+  const sorted = [...prices].sort((a, b) => a.price_date.localeCompare(b.price_date))
+  if (from == null) return sorted
+  const after = sorted.filter(p => p.price_date > from)
+  const opening = sorted.filter(p => p.price_date <= from).pop()
+  return opening ? [{ ...opening, price_date: from }, ...after] : after
+}
+
+/**
  * Replay external cash flows into the benchmark.
  *
  * Each contribution buys units at that day's price and FX; each withdrawal
@@ -67,9 +80,7 @@ export function shadowPortfolio(
   opts: { openingValueCZK?: number; from?: string } = {}
 ): ShadowPoint[] {
   const from = opts.from
-  const sortedPrices = [...prices]
-    .filter(p => from == null || p.price_date >= from)
-    .sort((a, b) => a.price_date.localeCompare(b.price_date))
+  const sortedPrices = pricesFrom(prices, from)
   if (sortedPrices.length === 0) return []
 
   // Flows on or before the opening date are already inside the opening value.
@@ -127,7 +138,7 @@ export function benchmarkReturn(
   prices: BenchmarkPrice[], fxByDate: FxByDate, from: string, to: string
 ): number | null {
   const sorted = [...prices].sort((a, b) => a.price_date.localeCompare(b.price_date))
-  const start = sorted.find(p => p.price_date >= from)
+  const start = pricesFrom(prices, from)[0]
   const end = [...sorted].reverse().find(p => p.price_date <= to)
   if (!start || !end || end.price_date <= start.price_date) return null
   const fx0 = rateOn(fxByDate, start.price_date)
@@ -239,9 +250,7 @@ export function buyAndHold(
   fxByDate: FxByDate,
   from: string
 ): { date: string; valueCZK: number }[] {
-  const sorted = [...prices]
-    .filter(p => p.price_date >= from)
-    .sort((a, b) => a.price_date.localeCompare(b.price_date))
+  const sorted = pricesFrom(prices, from)
   if (sorted.length === 0 || startValueCZK <= 0) return []
 
   const startRate = rateOn(fxByDate, sorted[0].price_date)

@@ -92,6 +92,9 @@ export default function TransactionModal({
   const handleSubmit = async () => {
     if (!activeProfile) { setError('No active profile selected.'); return }
     if (!form.txn_date) { setError('A date is required.'); return }
+    if (form.txn_date > todayISO()) { setError('The date cannot be in the future.'); return }
+    const fee = form.fee.trim() ? parseDecimal(form.fee) : 0, tax = form.tax.trim() ? parseDecimal(form.tax) : 0
+    if (fee == null || fee < 0 || tax == null || tax < 0) { setError('Fee and tax must be numbers, without a currency code.'); return }
 
     const amountAbs = parseDecimal(form.amount) ?? NaN
     if (!isFinite(amountAbs) || amountAbs <= 0) {
@@ -119,12 +122,15 @@ export default function TransactionModal({
       txn_date: form.txn_date,
       type: form.type,
       asset_class: form.asset_class,
-      symbol: form.symbol.trim().toUpperCase() || null,
+      // Coins are stored as CoinGecko ids, which are lower case.
+      symbol: (form.asset_class === 'crypto' ? form.symbol.trim().toLowerCase() : form.symbol.trim().toUpperCase()) || null,
       quantity: quantity != null && isFinite(quantity) ? quantity : null,
       price: price != null && isFinite(price) ? price : null,
       amount: amountAbs * expectedSign(form.type),
-      fee: parseDecimal(form.fee) ?? 0,
-      tax: parseDecimal(form.tax) ?? 0,
+      fee,
+      tax,
+      ...(transaction?.flow_czk != null ? { flow_czk: transaction.flow_czk === 0 && !form.is_external ? 0
+        : rate * (form.is_external ? amountAbs * expectedSign(form.type) : -(amountAbs * expectedSign(form.type) - fee - tax)) } : {}),
       currency: form.currency,
       fx_rate_czk: rate,
       is_external: form.is_external,
@@ -196,7 +202,7 @@ export default function TransactionModal({
           />
         </Field>
         <Field label="Currency">
-          <select style={inputStyle} value={form.currency} onChange={e => { set('currency', e.target.value); if (!editing) setFxTouched(false) }}>
+          <select style={inputStyle} value={form.currency} onChange={e => { set('currency', e.target.value); setFxTouched(false) }}>
             <option>CZK</option><option>USD</option><option>EUR</option><option>GBP</option><option>CHF</option><option>PLN</option>
           </select>
         </Field>

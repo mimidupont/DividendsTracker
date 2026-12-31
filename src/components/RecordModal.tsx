@@ -36,6 +36,11 @@ const KINDS: { key: RecordKind; label: string }[] = [
   { key: 'split', label: 'Split' },
 ]
 
+const BY_HAND = 'by-hand'
+/** Codes from EXCHANGE_SUFFIX (src/lib/yahoo.ts). */
+const EXCHANGES: [string, string][] = [['NYSE', 'US — NYSE / Nasdaq'], ['PRA', 'Prague'], ['XETRA', 'Germany — Xetra'], ['EPA', 'Paris'],
+  ['AMS', 'Amsterdam'], ['LSE', 'London'], ['EBR', 'Brussels'], ['BIT', 'Milan'], ['BME', 'Madrid'], ['SWX', 'Switzerland'], ['VSE', 'Vienna'], ['WSE', 'Warsaw']]
+
 const CURRENCIES = ['CZK', 'USD', 'EUR', 'GBP', 'CHF', 'PLN']
 
 /**
@@ -72,6 +77,8 @@ export default function RecordModal({
   const [price, setPrice] = useState('')
   const [fee, setFee] = useState('')
   const [gross, setGross] = useState('')
+  const [grossTouched, setGrossTouched] = useState(false)
+  const [exchange, setExchange] = useState('')
   const [tax, setTax] = useState('')
   const [taxTouched, setTaxTouched] = useState(false)
   const [amount, setAmount] = useState('')
@@ -145,19 +152,30 @@ export default function RecordModal({
 
   // Coupon default: one period's coupon on the current holding.
   useEffect(() => {
-    if (kind !== 'coupon' || !bond || gross) return
+    if (kind !== 'coupon' || !bond || grossTouched) return
     if (bond.coupon_freq > 0) {
       setGross(String(Number((bond.face_value * bond.quantity * bond.coupon_rate / bond.coupon_freq).toFixed(2))))
     }
-  }, [kind, bond, gross])
+    else setGross('')
+  }, [kind, bond, grossTouched])
 
+  // What the select shows is what is sent: an account picked for another
+  // currency is no longer listed.
   const settleAccounts = useMemo(
     () => app.bankAccounts.filter(a => a.currency.toUpperCase() === currency.toUpperCase()),
     [app.bankAccounts, currency]
   )
 
+  const settle = settleId === BY_HAND || settleAccounts.some(a => a.id === settleId) ? settleId : ''
+  const settlement = { cash_account_id: settle && settle !== BY_HAND ? settle : null, balance_by_hand: settle === BY_HAND }
+  /** Blank is 0; anything unreadable is an error, not a silent 0. */
+  const optional = (s: string) => s.trim() ? parseDecimal(s) : 0
+
   const submit = async () => {
     setError('')
+    if (!date || date > todayISO()) { setError('Enter a date that is not in the future.'); return }
+    if (rateOn.loading && !fxTouched && kind !== 'split') { setError('Still looking up the exchange rate — try again in a moment.'); return }
+    if ([fee, tax, accrued].some(s => optional(s) == null)) { setError('Fee, tax and accrued interest must be numbers, without a currency code.'); return }
     const fx = kind === 'split' ? 1 : parseDecimal(fxText)
     if (fx == null || fx <= 0) { setError(`Enter the CZK rate for ${currency} on ${date}.`); return }
     const base = { date, currency, fx_rate_czk: currency === 'CZK' ? 1 : fx, notes: notes.trim() || null }
@@ -167,23 +185,23 @@ export default function RecordModal({
       const q = parseDecimal(qty), p = parseDecimal(price), f = parseDecimal(fee) ?? 0
       if (q == null || q <= 0 || p == null || p <= 0) { setError('Quantity and price must be positive numbers.'); return }
       if (f < 0) { setError('Fee cannot be negative.'); return }
-      const settle = settleId || null
       if (effAsset === 'stock') {
         const sym = symbol.trim().toUpperCase()
         if (!sym) { setError('Enter a ticker.'); return }
+        if (kind === 'buy' && !holding && !exchange) { setError('Choose the exchange — it decides which listing is priced.'); return }
         if (kind === 'sell' && !holding) { setError(`You hold no ${sym}.`); return }
         event = { ...base, kind, asset_class: 'stock', symbol: sym, name: name.trim() || undefined,
-          quantity: q, price: p, fee: f, cash_account_id: settle }
+          quantity: q, price: p, fee: f, ...settlement, exchange: holding ? undefined : exchange || undefined }
       } else if (effAsset === 'crypto') {
         const id = coinId.trim().toLowerCase()
         if (!id) { setError('Enter the CoinGecko id (e.g. bitcoin).'); return }
         event = { ...base, kind, asset_class: 'crypto', coin_id: id, crypto_id: walletRow?.id,
           symbol: symbol.trim().toUpperCase() || undefined,
-          name: name.trim() || undefined, quantity: q, price: p, fee: f, cash_account_id: settle }
+          name: name.trim() || undefined, quantity: q, price: p, fee: f, ...settlement }
       } else {
         if (!bond) { setError('Choose a bond (add it on the Bonds page first).'); return }
         event = { ...base, kind, asset_class: 'bond', bond_id: bond.id, quantity: q, price_pct: p,
-          accrued: parseDecimal(accrued) ?? 0, fee: f, cash_account_id: settle }
+          accrued: parseDecimal(accrued) ?? 0, fee: f, ...settlement }
       }
     } else if (kind === 'split') {
       const sym = symbol.trim().toUpperCase()
@@ -200,10 +218,10 @@ export default function RecordModal({
         if (!sym) { setError('Choose the paying holding.'); return }
         event = { ...base, kind, asset_class: 'stock', symbol: sym, gross: g, tax: t,
           shares_held: holding?.shares, amount_per_share: holding && holding.shares > 0 ? g / holding.shares : undefined,
-          cash_account_id: settleId || null }
+          ...settlement }
       } else if (kind === 'coupon') {
         if (!bond) { setError('Choose a bond.'); return }
-        event = { ...base, kind, asset_class: 'bond', bond_id: bond.id, gross: g, tax: t, cash_account_id: settleId || null }
+        event = { ...base, kind, asset_class: 'bond', bond_id: bond.id, gross: g, tax: t, ...settlement }
       } else {
         if (!account) { setError('Choose an account.'); return }
         event = { ...base, kind, asset_class: 'cash', account_id: account.id, gross: g, tax: t }
@@ -230,7 +248,11 @@ export default function RecordModal({
       type="button"
       role="radio"
       aria-checked={kind === k.key}
-      onClick={() => { setKind(k.key); setError('') }}
+      onClick={() => {
+        // Amounts mean something else under another kind (10 shares is not a 10-for-1 split).
+        if (k.key !== kind) { setQty(''); setGross(''); setGrossTouched(false); setTaxTouched(false); setAccrued(''); setAccruedTouched(false) }
+        setKind(k.key); setError('')
+      }}
       style={{
         padding: '5px 10px', fontSize: 12, borderRadius: 6, cursor: 'pointer',
         border: `1px solid ${kind === k.key ? 'var(--green-bd)' : 'var(--border2)'}`,
@@ -247,11 +269,12 @@ export default function RecordModal({
     </Field>
   )
 
-  const settleField = settleAccounts.length > 0 && (
-    <Field label={kind === 'buy' ? 'Paid from (optional)' : 'Paid into (optional)'}
-      hint="Updates that account's balance too.">
-      <select style={inputStyle} value={settleId} onChange={e => setSettleId(e.target.value)}>
-        <option value="">— not tracked —</option>
+  const settleField = (
+    <Field label={kind === 'buy' ? 'Paid from' : 'Paid into'}
+      hint="Decides whether this counts as money you added, not as a gain.">
+      <select style={inputStyle} value={settle} onChange={e => setSettleId(e.target.value)}>
+        <option value="">{kind === 'buy' ? 'Outside Divvy — new money in' : 'Outside Divvy — money out'}</option>
+        <option value={BY_HAND}>An account whose balance I update myself</option>
         {settleAccounts.map(a => <option key={a.id} value={a.id}>{a.name} · {a.institution}</option>)}
       </select>
     </Field>
@@ -302,7 +325,7 @@ export default function RecordModal({
         )}
         {effAsset === 'bond' && (
           <Field label="Bond">
-            <select style={inputStyle} value={bond?.id ?? ''} onChange={e => setBondId(e.target.value)}>
+            <select style={inputStyle} value={bond?.id ?? ''} onChange={e => { setBondId(e.target.value); setGrossTouched(false); setTaxTouched(false); setAccruedTouched(false) }}>
               {app.bondHoldings.length === 0 && <option value="">No bonds yet — add one on the Bonds page</option>}
               {app.bondHoldings.map(b => <option key={b.id} value={b.id}>{b.name} · {b.isin}</option>)}
             </select>
@@ -321,6 +344,12 @@ export default function RecordModal({
         {effAsset === 'stock' && kind === 'buy' && symbol.trim() && !holding && (<>
           <Field label="Name (new position)">
             <input style={inputStyle} value={name} onChange={e => setName(e.target.value)} placeholder="Apple Inc." />
+          </Field>
+          <Field label="Exchange">
+            <select style={inputStyle} value={exchange} onChange={e => setExchange(e.target.value)}>
+              <option value="">— choose —</option>
+              {EXCHANGES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
           </Field>
           <Field label="Trading currency">
             <select style={inputStyle} value={newCcy} onChange={e => { setNewCcy(e.target.value); setNewCcyTouched(true) }}>
@@ -369,7 +398,7 @@ export default function RecordModal({
 
         {(kind === 'dividend' || kind === 'coupon' || kind === 'interest') && (<>
           <Field label="Gross amount">
-            <NumberInput value={gross} onChange={setGross} suffix={currency} />
+            <NumberInput value={gross} onChange={v => { setGross(v); setGrossTouched(true) }} suffix={currency} />
           </Field>
           <Field label="Tax withheld" hint={
             kind === 'dividend'

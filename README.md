@@ -190,10 +190,16 @@ instead run just the new files in `supabase/migrations/` — every one is
 idempotent (`create table if not exists`, `add column if not exists`) and none
 drops or rewrites an existing column.
 
+**Where the money came from:** when recording a trade or payout, "Paid from / into"
+decides how returns treat it. A tracked account moves that balance; "Outside Divvy"
+counts as money added or withdrawn; "An account whose balance I update myself"
+counts as neither. The answer is stored in `transactions.flow_czk` (migration 017).
+Rows recorded earlier have none and are not reinterpreted.
+
 **Upgrading to this version:** run `supabase/migrations/010_frozen_fx.sql`,
 `011_bonds.sql`, `012_record_event.sql`, `013_property_details.sql`,
-`014_bank_interest_profile.sql`, `015_manual_price.sql` and
-`016_record_event_fixes.sql` **in that order** (SQL Editor), then open Activity → *Backfill from holdings* once to create
+`014_bank_interest_profile.sql`, `015_manual_price.sql`,
+`016_record_event_fixes.sql` and `017_flows_and_corrections.sql` **in that order** (SQL Editor), then open Activity → *Backfill from holdings* once to create
 ledger rows and historical FX rates for positions entered before the ledger existed.
 Until 012 is run, the Record button reports that `record_event()` is missing. 016
 makes crypto trades act on the wallet row you clicked and adds accrued interest

@@ -1,4 +1,5 @@
 import { toCZK, fxRateStrict, normalizeMoney } from './fx'
+import { addDays, daysBetween } from './date'
 
 /**
  * dividends.ts — helpers for logging and reinvesting dividends.
@@ -12,12 +13,37 @@ import { toCZK, fxRateStrict, normalizeMoney } from './fx'
 export function sharesAsOf(
   holding: { shares: number },
   lots: { shares: number; purchase_date: string | null }[],
-  date: string
+  date: string,
+  /** Ledger sells and splits of this ticker. */
+  ledger: { type: string; txn_date: string; quantity: number | null }[] = []
 ): { atDate: number; after: number } {
+  const later = ledger.filter(t => t.txn_date >= date && (t.quantity ?? 0) !== 0)
+  const splitsAfter = (d: string) => later.filter(t => t.type === 'split' && t.txn_date > d)
+    .reduce((r, t) => r * Math.abs(t.quantity!), 1)
+  // Selling on the ex-date itself keeps the dividend, so that day counts too.
+  const sold = later.filter(t => t.type === 'sell')
+    .reduce((s, t) => s + Math.abs(t.quantity!) * splitsAfter(t.txn_date), 0)
   const after = lots
     .filter(l => l.purchase_date != null && l.purchase_date > date)
     .reduce((s, l) => s + (Number(l.shares) || 0), 0)
-  return { atDate: Math.max(0, holding.shares - after), after }
+  // In today's share units, then back to the units of the ex-date.
+  const atDate = Math.max(0, holding.shares + sold - after) / splitsAfter(addDays(date, -1))
+  return { atDate, after }
+}
+
+/**
+ * Whether a payment found online is one already logged. The pay date alone is
+ * not an identity: brokers credit a day or more later, and Yahoo's "last
+ * dividend date" may be the ex-date. 'maybe' is for the user to decide — a
+ * monthly payer's previous payment is as close as a late credit.
+ */
+export function loggedMatch(
+  found: { payDate: string; exDate: string | null },
+  logged: { payment_date: string; ex_date: string | null }[]
+): 'yes' | 'maybe' | 'no' {
+  if (logged.some(l => l.payment_date === found.payDate || (found.exDate && l.ex_date === found.exDate))) return 'yes'
+  const gap = (l: { payment_date: string }) => Math.abs(daysBetween(found.payDate, l.payment_date))
+  return logged.some(l => gap(l) <= 45) ? 'maybe' : 'no'
 }
 
 

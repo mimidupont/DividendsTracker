@@ -6,8 +6,9 @@ import { fxRateStrict, fetchHistoricalFx, normalizeCurrencyCode, fmtNum, fmtCZK 
 import { todayISO, addDays, unixToISODate, fmtISODate } from '@/lib/date'
 import { useMarketData, exchangesFor } from '@/hooks/useMarketData'
 import { recordEvent } from '@/lib/db'
+import { useAppData } from '@/hooks/useAppData'
 import { whtRateFor } from '@/lib/tax'
-import { sharesAsOf, dripPlan } from '@/lib/dividends'
+import { sharesAsOf, dripPlan, loggedMatch } from '@/lib/dividends'
 import { parseDecimal } from '@/lib/parse'
 import Modal from './Modal'
 import { ErrorBox, NumberInput, Notice, inputStyle } from './FormFields'
@@ -26,6 +27,8 @@ interface DripEvent {
   whtRate: number
   whtBasis: string
   alreadyLogged: boolean
+  /** Another payment is logged close to this one — may be the same money. */
+  maybeLogged: boolean
 }
 
 interface EditState { wht: string; price: string; currency: string }
@@ -52,6 +55,7 @@ export default function DripCheckModal({
 }) {
   const { activeProfile } = useProfile()
   const market = useMarketData()
+  const { transactions } = useAppData()
 
   const [loading, setLoading]   = useState(false)
   const [events, setEvents]     = useState<DripEvent[]>([])
@@ -85,14 +89,13 @@ export default function DripCheckModal({
       const data = await res.json() as { summaries: Record<string, DividendSummary> }
 
       const [{ data: existing, error: existingErr }, { data: lots, error: lotsErr }] = await Promise.all([
-        supabase.from('dividends_received').select('symbol, payment_date').eq('profile_id', activeProfile.id),
+        supabase.from('dividends_received').select('symbol, payment_date, ex_date').eq('profile_id', activeProfile.id),
         supabase.from('holding_lots').select('symbol, shares, purchase_date').eq('profile_id', activeProfile.id),
       ])
       // Without this list a payment could be logged twice, double-counting the
       // income and the DRIP shares. Fail loudly rather than risk that.
       if (existingErr) throw new Error(`Could not read the dividend log: ${existingErr.message}`)
       if (lotsErr) throw new Error(`Could not read purchase lots: ${lotsErr.message}`)
-      const alreadyLogged = new Set((existing ?? []).map(d => `${d.symbol}::${d.payment_date}`))
 
       const today = todayISO()
       const ago90 = addDays(today, -90)
@@ -108,18 +111,21 @@ export default function DripCheckModal({
           ? s.exDividendDateISO
           : addDays(payDate, -21)
 
-        const { atDate, after } = sharesAsOf(h, (lots ?? []).filter(l => l.symbol === h.symbol), exDate)
+        const { atDate, after } = sharesAsOf(h, (lots ?? []).filter(l => l.symbol === h.symbol), exDate,
+          transactions.filter(t => (t.symbol ?? '').toUpperCase() === h.symbol.toUpperCase()))
         if (atDate <= 0) continue
         const meta = metadata.find(m => m.symbol.toUpperCase() === h.symbol.toUpperCase())
         const wht = whtRateFor(meta)
 
+        const match = loggedMatch({ payDate, exDate: s.exDividendDateISO && s.exDividendDateISO <= payDate ? exDate : null },
+          (existing ?? []).filter(d => d.symbol === h.symbol))
         found.push({
           symbol: h.symbol, exDate, payDate, amountPerShare,
           currency: s.currency ? normalizeCurrencyCode(s.currency) : '',
           sharesAtEx: atDate, sharesAfterEx: after,
           whtRate: wht.rate,
           whtBasis: wht.basis === 'country' ? `issuer country ${meta?.country}` : wht.basis === 'region' ? `region ${meta?.region}` : 'US treaty default',
-          alreadyLogged: alreadyLogged.has(`${h.symbol}::${payDate}`),
+          alreadyLogged: match === 'yes', maybeLogged: match === 'maybe',
         })
       }
 
@@ -179,6 +185,7 @@ export default function DripCheckModal({
 
   const applyDrip = async (ev: DripEvent) => {
     const c = compute(ev)
+    if (ev.maybeLogged && !window.confirm(`A ${ev.symbol} dividend is already logged within 45 days of ${fmtISODate(ev.payDate)}. Is this a different payment?`)) return
     if (!c || !c.ok) { setError(`Fill in the missing figures for ${ev.symbol} first.`); return }
     setApplying(key(ev))
     setError('')

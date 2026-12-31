@@ -5,6 +5,8 @@
  * indistinguishable between "the market went up" and "I deposited 200k".
  */
 import type { Transaction, TransactionType } from './supabase'
+import { isPlaceholderDate } from './purchasefx'
+import { toISODate } from './date'
 
 export interface Lot {
   date: string
@@ -45,6 +47,8 @@ export interface RealizedLot {
    * the original purchase; the UI flags it rather than quietly understating.
    */
   basisIncomplete?: boolean
+  /** The purchase date is a 1 January placeholder, so the time test cannot be judged. */
+  dateUnconfirmed?: boolean
 }
 
 export interface CostBasis {
@@ -53,6 +57,9 @@ export interface CostBasis {
   lots: Lot[]
   currency: string
 }
+
+/** Ledger identity of a ticker: older crypto rows differ only in case. */
+export const symKey = (symbol: string | null | undefined): string => (symbol ?? '').trim().toUpperCase()
 
 const daysBetween = (a: string, b: string) =>
   Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000)
@@ -141,7 +148,7 @@ export function costBasis(
   method: 'fifo' | 'avg' = 'fifo'
 ): CostBasis {
   const rows = txns
-    .filter(t => t.symbol === symbol && (t.type === 'buy' || t.type === 'sell' || t.type === 'split'))
+    .filter(t => symKey(t.symbol) === symKey(symbol) && (t.type === 'buy' || t.type === 'sell' || t.type === 'split'))
     .sort(byDate)
 
   let lots: Lot[] = []
@@ -189,14 +196,17 @@ export function costBasis(
  * making the choice explicit.
  */
 export function realizedPL(txns: Transaction[], method: 'fifo' | 'avg' = 'fifo'): RealizedLot[] {
-  const symbols = Array.from(new Set(
-    txns.filter(t => t.symbol && (t.type === 'buy' || t.type === 'sell')).map(t => t.symbol!)
-  ))
+  // One entry per ticker whatever its case, shown as first written.
+  const names = new Map<string, string>()
+  for (const t of txns) {
+    if (t.symbol && (t.type === 'buy' || t.type === 'sell') && !names.has(symKey(t.symbol))) names.set(symKey(t.symbol), t.symbol)
+  }
+  const symbols = Array.from(names.values())
   const out: RealizedLot[] = []
 
   for (const symbol of symbols) {
     const rows = txns
-      .filter(t => t.symbol === symbol && (t.type === 'buy' || t.type === 'sell' || t.type === 'split'))
+      .filter(t => symKey(t.symbol) === symKey(symbol) && (t.type === 'buy' || t.type === 'sell' || t.type === 'split'))
       .sort(byDate)
 
     let lots: Lot[] = []
@@ -242,6 +252,8 @@ export function realizedPL(txns: Transaction[], method: 'fifo' | 'avg' = 'fifo')
           // Unmatched shares have no purchase date, so no exemption can be
           // claimed for them until the missing buy is backfilled.
           passesTimeTest: buyDate ? passesThreeYearTest(buyDate, t.txn_date) : false,
+          // 1 January is usually a placeholder for a stock; the UI says so.
+          ...(buyDate && t.asset_class === 'stock' && isPlaceholderDate(buyDate) ? { dateUnconfirmed: true } : {}),
           ...(buyDate ? {} : { basisIncomplete: true }),
         })
       }
@@ -286,11 +298,30 @@ export interface ExternalFlow {
 export function externalFlows(txns: Transaction[]): ExternalFlow[] {
   const byDay = new Map<string, number>()
   for (const t of txns) {
-    if (!t.is_external) continue
-    byDay.set(t.txn_date, (byDay.get(t.txn_date) ?? 0) + czkOf(t))
+    // flow_czk (migration 017) is what record_event says crossed the boundary,
+    // e.g. a purchase paid from outside; older rows only have is_external.
+    const amount = t.flow_czk != null && isFinite(t.flow_czk) ? t.flow_czk : t.is_external ? czkOf(t) : 0
+    if (amount === 0) continue
+    const day = flowDate(t)
+    byDay.set(day, (byDay.get(day) ?? 0) + amount)
   }
   return Array.from(byDay, ([date, amountCZK]) => ({ date, amountCZK }))
     .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/**
+ * The day a flow shows up in net worth. A deposit entered through Record
+ * (it names its account in asset_id) changes the balance when it is entered,
+ * not on its bank date; dating it earlier than the snapshots that contain it
+ * showed a loss and then a gain that never happened. Ledger-only rows never
+ * touch a balance and keep their own date.
+ */
+function flowDate(t: Transaction): string {
+  if (!t.asset_id || !t.created_at) return t.txn_date
+  const at = new Date(t.created_at)
+  if (isNaN(at.getTime())) return t.txn_date
+  const entered = toISODate(at)
+  return entered > t.txn_date ? entered : t.txn_date
 }
 
 export interface ContributionSplit {
@@ -418,6 +449,8 @@ export interface BackfillInput {
    * duplicates rows written by Record nor repeats an earlier backfill.
    */
   existing: Map<string, number>
+  /** Ledger sells and splits: needed to undo what has already happened to the lots. */
+  ledger?: Pick<Transaction, 'type' | 'symbol' | 'txn_date' | 'quantity' | 'created_at'>[]
   /** CZK per unit of currency on a date, or null when unknown. */
   rateOn: (currency: string, date: string) => number | null
   today: string
@@ -453,6 +486,32 @@ export interface BackfillResult {
 }
 
 /**
+ * What the shares without a lot cost each, so that they and the recorded lots
+ * together reproduce the position's average price. The average is linear in
+ * that unknown, so replaying it at 0 and at 1 gives the answer. Null when no
+ * non-negative price fits.
+ */
+function residualPrice(
+  avgPrice: number, residual: number, events: { date: string; shares: number; price: number }[]
+): number | null {
+  const sorted = [...events].sort((a, b) => a.date.localeCompare(b.date) || b.shares - a.shares)
+  const averageWhen = (p: number) => {
+    let shares = residual, avg = p
+    for (const e of sorted) {
+      if (e.shares > 0) avg = (shares * avg + e.shares * e.price) / (shares + e.shares)
+      shares += e.shares
+      if (shares <= 1e-9) shares = 0
+    }
+    return avg
+  }
+  const base = averageWhen(0), slope = averageWhen(1) - base
+  if (!(slope > 1e-12)) return null
+  const p = (avgPrice - base) / slope
+  if (!isFinite(p) || p < -1e-9 * Math.max(1, avgPrice)) return null
+  return Math.max(0, p)
+}
+
+/**
  * Ledger rows reconstructed from what is already recorded, one buy per
  * purchase lot on its own date at that date's rate (not one lump at today's
  * rate, which dated every share to the first purchase and froze the wrong FX).
@@ -475,24 +534,41 @@ export function backfillRows(input: BackfillInput): BackfillResult {
 
   for (const h of input.holdings) {
     const lots = input.lots
-      .filter(l => l.holding_id === h.id || (l.holding_id == null && l.symbol === h.symbol))
+      .filter(l => l.holding_id === h.id || (l.holding_id == null && symKey(l.symbol) === symKey(h.symbol)))
       .filter(l => l.shares > 0)
+    const events = (input.ledger ?? []).filter(t => symKey(t.symbol) === symKey(h.symbol) && (t.quantity ?? 0) !== 0)
+    // Lots are stored in today's share units; the ledger replays splits itself.
+    const splitAfter = (date: string) => events
+      .filter(t => t.type === 'split' && t.txn_date > date)
+      .reduce((r, t) => r * Math.abs(t.quantity!), 1)
     let covered = 0
     for (const l of lots) {
       const date = l.purchase_date ?? h.purchase_date ?? input.today
       covered += l.shares
+      const ratio = splitAfter(date)
       push('buy', h.symbol, date, h.currency, {
-        type: 'buy', asset_class: 'stock', asset_id: h.id, quantity: l.shares, price: l.purchase_price,
+        type: 'buy', asset_class: 'stock', asset_id: h.id, quantity: l.shares / ratio, price: l.purchase_price * ratio,
         amount: -(l.shares * l.purchase_price), notes: 'backfilled',
       }, l.fx_rate_czk)
     }
-    const residual = h.shares - covered
+    // Shares no lot explains, counting those since sold (lots survive a sale).
+    const sells = events.filter(t => t.type === 'sell')
+      .map(t => ({ date: t.txn_date, shares: -Math.abs(t.quantity!) * splitAfter(t.txn_date), price: 0 }))
+    const sold = -sells.reduce((s, t) => s + t.shares, 0)
+    const residual = h.shares + sold - covered
     if (residual > 1e-9) {
       const earliest = lots.map(l => l.purchase_date).filter((d): d is string => !!d).sort()[0]
       const date = h.purchase_date ?? earliest ?? input.today
+      const price = residualPrice(h.avg_price, residual, [
+        ...lots.map(l => ({ date: l.purchase_date ?? date, shares: l.shares, price: l.purchase_price })), ...sells])
+      if (price == null) {
+        skipped.push({ what: `buy ${h.symbol} (lots do not add up to the position's cost)`, date, currency: h.currency })
+        continue
+      }
+      const ratio = splitAfter(date)
       push('buy', h.symbol, date, h.currency, {
-        type: 'buy', asset_class: 'stock', asset_id: h.id, quantity: residual, price: h.avg_price,
-        amount: -(residual * h.avg_price), notes: 'backfilled (shares without a recorded lot, at average cost)',
+        type: 'buy', asset_class: 'stock', asset_id: h.id, quantity: residual / ratio, price: price * ratio,
+        amount: -(residual * price), notes: 'backfilled (shares without a recorded lot)',
       })
     }
   }
